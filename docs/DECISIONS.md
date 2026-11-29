@@ -1,0 +1,54 @@
+# Architectural decisions and review notes
+
+Status: the principles below were endorsed in the implementation review; detailed choices marked **Proposed** or **Deferred** are not finalized. Record future decisions here with date, rationale, alternatives and consequences. Do not treat examples as normative schemas.
+
+## Agreed principles
+
+| ID | Decision | Rationale / consequence |
+|---|---|---|
+| ADR-001 | Preserve the project book's core architecture, including both named AI agents, pre-execution validation and approval, execution planning and runtime evidence pipeline. | Avoid scope drift into a mere test generator. |
+| ADR-002 | Approved requirements are authoritative for expected behavior; source code and system context help exercise/observe it. | A software bug must not become the expected result. Report contradictions and ambiguities; do not silently rewrite requirements. |
+| ADR-003 | Use formal, validated, versioned JSON/Pydantic contracts with stable IDs and cross-reference checks. | Enables independent components and traceability. Exact schemas are deferred to M1. |
+| ADR-004 | Generated tests perform actions but cannot determine the requirement verdict or fabricate trusted evidence. | Independent observers and validation engine establish outcomes. |
+| ADR-005 | Combine deterministic pre-execution checks with AI semantic review and explicit human approval. | Model self-review alone is insufficient. Changes to approved artifacts require revalidation and reapproval; failed checks block execution. |
+| ADR-006 | Treat generated code as untrusted; use controlled fixtures initially and genuine isolation for arbitrary code. | Approval is not a sandbox. Restrict paths, credentials, network and resources; enforce timeouts and cleanup. A subprocess alone is not security isolation. |
+| ADR-007 | Collect observations concurrently with test execution and evaluate at runtime checkpoints. | Preserve online validation contribution; measure latency rather than claim hard real-time guarantees. |
+| ADR-008 | Correlate evidence using run/action context, observer/interface IDs, sequence and timestamps; preserve raw references. | Avoid mixing unrelated observations or treating fabricated output as proof. |
+| ADR-009 | Distinguish PASS, FAIL, INCONCLUSIVE and ERROR. | PASS requires sufficient confirming evidence; FAIL requires evidence of a violation; INCONCLUSIVE means insufficient evidence; ERROR means infrastructure/execution failure. Define precedence and pending states before runtime implementation. |
+| ADR-010 | Prefer deterministic validation for objective rules; use AI only where semantic/visual judgment is needed. | Reduces cost, latency and nondeterminism; retain provenance and uncertainty. |
+| ADR-011 | Keep framework LLM providers interchangeable and independent of the development agent. | Nemotron is the initial coding agent, not a mandatory runtime provider. Track model, prompt/configuration and provider capabilities; support mock responses. |
+| ADR-012 | Build deterministic foundations, then integrate AI into a small end-to-end slice. | Isolate infrastructure failures from model failures. Use reference specifications initially, then generate them automatically. |
+| ADR-013 | Separate automated software tests from academic evaluation datasets and metrics. | Reference labels measure AI accuracy; users need not supply labels on every run. Evaluate correct and faulty systems and invalid tests. |
+| ADR-014 | Work one milestone at a time, review and test before committing, and keep docs synchronized. | Optimize time to successful implementation, not model throughput or amount of generated code. |
+
+| ADR-015 | Deliver an installable desktop application with a GUI, independent of the core framework. | CLI is an initial development interface only; users ultimately interact through the GUI. |
+| ADR-016 | Build a hybrid AI/algorithmic framework with substantive independent engineering, not a prompt/API wrapper. | Implement and test meaningful analysis, selection, execution, evidence and validation logic; evaluate AI assistance against independent baselines. Hosting a model locally alone is not sufficient. |
+| ADR-017 | Investigate specialized local models and evaluation-driven fine-tuning where justified. | Start from pretrained baselines; assess data availability, feasibility and advisor expectations before committing to training. No requirement to train every model or to train a large model from scratch. |
+
+## Proposed implementation defaults
+
+- Python 3.12, pytest, Ruff, `src/` package layout and `pyproject.toml` for M0. Confirm installed interpreter; report blockers instead of silently changing versions.
+- SQLite with SQLAlchemy for persistence, JSON artifacts, async orchestration where useful, CLI first for development only; desktop GUI later.
+- Dedicated execution planning module; exact ownership/API finalized before execution implementation.
+- Bounded regeneration and retries; no implicit approval, unchecked execution or silent fallback.
+- Avoid unnecessary agent frameworks, message brokers, microservices and other heavy infrastructure unless a concrete need is reviewed.
+
+## Deferred decisions
+
+Exact schemas and cardinalities (M1); storage versioning mechanics; observer lifecycle/event transport; action API and sandbox design; runtime checkpoint scheduling and verdict aggregation; LLM provider capabilities and prompt/version policy; GUI toolkit, packaging and device support; cloud/local deployment policy and whether fully offline operation is required; specialized model selection, training datasets, algorithms and fine-tuning feasibility; evaluation dataset sizes and numerical acceptance thresholds. These are not tasks for M0.
+
+## Academic contribution guardrail
+
+The lecturers have warned about projects whose apparent backend intelligence consists largely of AI API calls. Our response is to implement and evaluate independently meaningful mechanisms, not to disguise API calls or assume fine-tuning automatically satisfies academic expectations. Candidate approaches include requirement retrieval/NLI/constraint analysis, Python static interface analysis, capability-based observer selection and deterministic test generation/validation where appropriate. Confirm advisor expectations before committing substantial training effort. These candidates are deferred, not M0 deliverables.
+
+## Book consistency review (retain for future academic revision)
+
+References use printed book page numbers (PDF page number is one greater).
+
+- Figure 5 (p. 13): add explicit Generated Test Validation before user approval; represent runtime observation concurrently with execution; align conflict resolution options with section 3.3.1 and show cancellation.
+- Figure 4 (p. 12): explicitly assign creation of the Execution Plan.
+- Section 3.3.1 (p. 13): clarify persistence of newly approved non-conflicting requirements and versioning of replacements.
+- Sections 3.3.5–3.3.6 (p. 16): define runtime checkpoint triggers, deadlines and observation windows.
+- Sections 3.6–3.7 (pp. 18–20): add dedicated conflict detection evaluation; distinguish test generation correctness from the validator's ability to classify valid and invalid tests. Operationalize metrics, including execution success independently of application PASS/FAIL.
+
+These notes do not modify the original PDF or presentation. Literature citations have not been independently verified in this implementation review.
