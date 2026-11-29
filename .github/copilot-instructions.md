@@ -1,0 +1,43 @@
+# Repository instructions for coding agents
+
+This repository implements the capstone AI-Driven Framework for Requirement-Based Test Generation and Real-Time External Software Validation.
+
+## Read before implementing
+
+- `docs/PROJECT_OVERVIEW.md`: project purpose and scope.
+- `docs/ARCHITECTURE.md`: component responsibilities and workflow.
+- `docs/DECISIONS.md`: agreed principles, proposed defaults and deferred choices.
+- `docs/ROADMAP.md`: current milestone, tasks and acceptance criteria.
+
+The original Phase A project book in `docs/` is the academic baseline. These Markdown files record reviewed implementation guidance. If sources conflict or a decision is missing, report it rather than silently redefining the architecture. Read only relevant portions of large source artifacts to avoid unnecessary context use.
+
+## Scope and workflow
+
+- Implement only the explicitly authorized milestone/task. The roadmap is not authorization to implement everything.
+- Inspect existing files and Git status before editing; preserve user changes, README content, academic PDF and presentation. Never overwrite unrelated work.
+- Use the simplest maintainable solution. Do not introduce dependencies, infrastructure or architectural abstractions without a clear need; ask before major changes.
+- Write meaningful tests, execute them, inspect failures and fix root causes. Do not weaken tests or fabricate results to obtain a pass. Report actual command results and remaining failures.
+- Keep documentation aligned with actual changes. Update milestone status only with evidence. Summarize changed files, decisions, tests, blockers and next step. Do not commit, push or advance milestones without explicit permission.
+
+## Non-negotiable architectural principles
+
+- Approved requirements determine expected behavior. Source code helps discover how to exercise and observe the target; it must not silently override requirements.
+- Preserve the Requirement Consistency Agent, Test Understanding Agent, structured test specification, generated test validation, explicit approval, execution planning, independent observers, evidence aggregation, runtime validation and reporting.
+- Use validated versioned contracts and stable traceability IDs. Do not invent final schemas before their milestone.
+- Generated tests exercise the target; the independent validation engine determines the verdict from trusted evidence. Never use generated test exit status alone as proof of requirement compliance.
+- Invalid/rejected/unapproved tests must not execute. Changes to approved artifacts require revalidation and reapproval. Combine deterministic checks with semantic review; LLM self-review alone is insufficient.
+- Collect evidence during execution; evaluate at runtime checkpoints. Separate PASS, FAIL, INCONCLUSIVE and ERROR. Do not treat absent evidence or observer failure as automatically proving a software defect.
+- Keep LLM providers configurable and domain/runtime logic independent from vendor SDKs. Prefer deterministic validation where feasible; use mocks for ordinary tests. Do not make live API calls unless the task explicitly requires them.
+- Generated code is untrusted. User approval and subprocesses are not security sandboxes. Use controlled fixtures until isolation is designed; restrict capabilities and secrets; do not execute arbitrary generated code on the host.
+
+- The final product is an installable desktop GUI application. Keep core logic independent of UI technology; the initial CLI is for development, not the final deliverable. Use orchestration services as the UI boundary. Do not build the GUI during M0.
+- Do not implement the framework as a collection of prompts or API wrappers. Build meaningful independently testable analysis, decision, execution and validation logic. Use AI selectively where it adds measurable value, and preserve deterministic alternatives where appropriate. Do not hide model dependence or claim unsupported academic contributions.
+- Investigate specialized pretrained/local models and fine-tuning at the appropriate milestone; do not assume custom training, a particular dataset, model, toolkit or offline-only deployment is already approved. Separate training/evaluation from runtime inference and prevent data leakage. No ML dependencies, training or live inference in M0.
+
+## Engineering conventions
+
+Python with type hints, clear module boundaries, useful docstrings and explicit error handling. Use `pathlib` and platform-portable code where practical. Keep secrets outside the repository; never print or commit them. Use pytest and Ruff as configured by M0. Keep tests deterministic, isolated and independent from paid services. Distinguish framework tests from academic evaluation. Avoid destructive shell commands, global installs and unrelated configuration changes.
+
+## Current focus
+
+Read the current milestone in `docs/ROADMAP.md`. Initially M0 is packaging, environment, smoke tests and documentation only; no framework functionality. Stop after satisfying the authorized milestone and report results for review.
