@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-**Current milestone: M0 — Project foundation (completed).** Status: Python 3.12 development environment, packaging, testing infrastructure, and project documentation have been established, verified, and approved. The next milestone is M1 — Core data contracts, pending explicit authorization. Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
+**Current milestone: M1 — Core data contracts (in progress).** Status: M1.1 — Requirement and Behavior Data Models has been implemented and verified. M1.2 and beyond are pending explicit authorization. Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
 
 ## M0 — Project foundation
 
@@ -57,6 +57,97 @@ Record actual results here as work progresses. Do not mark items complete withou
 - Git ignore rules verified (excludes .venv, caches, build artifacts, credentials, generated artifacts)
 - No personal information, placeholder metadata, or unapproved license declarations in source
 - Academic PDF and PPTX preserved in docs/
+
+## M1 — Core data contracts
+
+### M1.1 — Requirement and Behavior Data Models
+
+**Status: Implemented, verified and approved.**
+
+#### Scope implemented
+
+Three Pydantic v2 models in `src/framework/models/requirements.py`:
+
+1. **Requirement** — `id: str`, `text: str`
+2. **BehavioralUnit** — `id: str`, `requirement_id: str`, `description: str`, `condition: str | None = None`
+3. **ValidationTarget** — `id: str`, `behavioral_unit_id: str`, `description: str`
+
+#### Validation rules enforced
+
+- All required fields must be present (missing fields raise `ValidationError`)
+- Required string fields reject empty and whitespace-only values
+- Incorrect field types raise `ValidationError` without silent conversion (strict mode)
+- Unexpected fields raise `ValidationError` (`extra="forbid"`)
+- Optional `condition` accepts `None` or non-blank string; rejects empty/whitespace-only
+- Caller-supplied identifiers and text are preserved exactly; no automatic trimming, normalization, or rewriting
+- No cross-object reference existence checks or global uniqueness checks (deferred to wider context)
+
+#### JSON serialization
+
+- All models support `model_dump_json()` / `model_validate_json()` round trips
+- All models support `model_dump()` / `model_validate()` round trips
+
+#### Package structure
+
+```
+src/framework/
+    __init__.py
+    models/
+        __init__.py
+        requirements.py
+
+tests/
+    test_smoke.py
+    test_requirements.py
+```
+
+#### Dependencies introduced
+
+- `pydantic>=2.0` added to `pyproject.toml` runtime dependencies
+
+#### Verification commands and results (Python 3.12.10)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m ruff format --check .
+```
+
+- **Editable install**: Success — package installed with Pydantic 2.14.4 and dev dependencies
+- **Pytest**: 89 tests passed (88 new + 1 existing smoke test), 0 failed
+- **Ruff linting**: All checks passed
+- **Ruff formatting**: All 11 files formatted
+
+#### Test coverage summary
+
+| Model / Area | Tests |
+|--------------|-------|
+| Requirement | 20 tests (construction, exact preservation, missing fields, empty/whitespace, wrong types, invalid types including bytes/None, unexpected fields, JSON round trips) |
+| BehavioralUnit | 28 tests (construction with/without condition, exact preservation, missing fields, empty/whitespace, wrong types, invalid types including bytes/None, unexpected fields, condition validation, JSON round trips) |
+| ValidationTarget | 20 tests (construction, exact preservation, missing fields, empty/whitespace, wrong types, invalid types including bytes/None, unexpected fields, JSON round trips) |
+| Cross-model integration | 2 tests (combined creation, combined JSON round trips) |
+| Assignment validation | 6 tests (invalid type and empty string rejection on assignment for all three models) |
+| Smoke test | 1 test (package import and version) |
+| **Total** | **89 tests passed** |
+
+#### Assumptions and implementation decisions
+
+- Used Pydantic v2 `ConfigDict` with `extra="forbid"`, `strict=True`, `validate_assignment=True`
+- Used `@field_validator(mode="before")` for empty/whitespace rejection on required fields
+- Used separate validator for optional `condition` field to allow `None` but reject blank strings
+- No base class or shared validation mixin — each model validates independently for clarity
+- Identifiers are opaque caller-supplied strings; no UUID enforcement or generation
+- Cross-reference integrity (e.g., `BehavioralUnit.requirement_id` pointing to existing `Requirement`) is not validated at model level; requires repository context (deferred)
+- `strict=True` ensures bytes, integers, `None` for required fields, and whitespace-only bytes are rejected rather than silently converted
+
+#### Remaining issues
+
+- None identified. All verification checks pass.
+
+#### Next step
+
+M1.1 completed and approved. M1.2 is pending explicit authorization.
 
 ## Later milestones (high level)
 
