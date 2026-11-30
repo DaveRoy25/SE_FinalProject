@@ -41,3 +41,20 @@ Python with type hints, clear module boundaries, useful docstrings and explicit 
 ## Current focus
 
 Read the current milestone in `docs/ROADMAP.md`. Initially M0 is packaging, environment, smoke tests and documentation only; no framework functionality. Stop after satisfying the authorized milestone and report results for review.
+
+## Coding style and simplicity
+
+- Write clean, natural, readable Python code following conventional software engineering practices.
+- Prefer simple implementations over unnecessarily sophisticated solutions.
+- Avoid overengineering, premature abstractions and unnecessary design patterns.
+- Use clear, concise variable, function and class names.
+- Avoid comments that merely restate what the code already expresses.
+- Use comments primarily to explain non-obvious logic, design decisions and algorithmic reasoning.
+- Keep docstrings concise and useful. Avoid extensive documentation for trivial functions.
+- Use type hints where appropriate.
+- Avoid unnecessary boilerplate and excessive defensive programming.
+- Maintain a consistent coding style across the repository, regardless of which AI agent implements a component.
+- Write meaningful, readable tests without unnecessary duplication.
+- Prefer code that the project developers can easily understand, explain, debug and maintain themselves.
+
+Simplicity must not come at the expense of correctness, reliability, security or meaningful validation.
