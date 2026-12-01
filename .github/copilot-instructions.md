@@ -40,7 +40,7 @@ Python with type hints, clear module boundaries, useful docstrings and explicit 
 
 ## Current focus
 
-Read the current milestone in `docs/ROADMAP.md`. Initially M0 is packaging, environment, smoke tests and documentation only; no framework functionality. Stop after satisfying the authorized milestone and report results for review.
+Read the current milestone in `docs/ROADMAP.md`. M0 and M1.1 are completed. M2.1 — Initial Requirements Manager GUI is authorized for implementation. Stop after satisfying the authorized milestone and report results for review.
 
 ## Coding style and simplicity
 

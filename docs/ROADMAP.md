@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-**Current milestone: M1 — Core data contracts (in progress).** Status: M1.1 — Requirement and Behavior Data Models has been implemented and verified. M1.2 and beyond are pending explicit authorization. Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
+**Current milestone: M2.1 — Initial Requirements Manager GUI (completed).** Status: M0, M1.1 and M2.1 have been implemented, verified and approved. The desktop application includes a reusable main window, sidebar navigation, a dedicated Requirements page and in-memory requirement management. The next milestone is M2.2 — Project management and persistent requirement storage, pending explicit authorization. Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
 
 ## M0 — Project foundation
 
@@ -147,25 +147,145 @@ tests/
 
 #### Next step
 
-M1.1 completed and approved. M1.2 is pending explicit authorization.
+M1.1 completed and approved. M2.1 is authorized for implementation.
 
-## Later milestones (high level)
+## M2.1 — Initial Requirements Manager GUI
 
-| Milestone | Scope | Acceptance direction |
-|---|---|---|
-| M1 — Core data contracts | Define Pydantic models, schema versions, identifiers, references, approval and evidence contracts. | Valid specs accepted; invalid types/references/coverage rejected. |
-| M2 — Execution foundation | Controlled fixture execution, observer lifecycle, process output and file observation, timeout/cleanup. | Runtime observations collected while controlled applications execute. |
-| M3 — Evidence and validation | Correlation, checkpoints, deterministic rules, reports and verdict semantics. | Correct/faulty fixtures yield evidence-backed expected results; infrastructure failures distinguished. |
-| M4 — LLM integration | Provider abstraction, structured output handling, mock provider, configuration, bounded errors; assess local/cloud inference options. | Provider-independent components and deterministic mock tests; optional real-provider smoke test. |
-| M5 — Requirement intelligence | Requirement repository, Consistency Agent, Test Understanding Agent; investigate retrieval, NLI/fine-tuning feasibility, constraint analysis and static interface detection; specify and evaluate independent algorithms before implementation. | Conflicts surfaced and approved requirements yield valid specifications. |
-| M6 — Test generation and approval | Specification-to-action/code generation with reusable mechanisms where feasible, deterministic/semantic validation, approval and planning. | Invalid/rejected/modified artifacts cannot execute without required validation and approval. |
-| M7 — End-to-end prototype | Connect all stages with controlled fixtures and a minimal development CLI; define GUI-facing orchestration boundary. | Natural-language requirement produces traceable evidence-backed report. |
-| M8 — Additional observers | Extend to logs, APIs, visual interfaces and other supported targets incrementally. | Multi-interface scenarios validated with explicit coverage limitations. |
-| M9 — Desktop GUI, distribution and research evaluation | Installable desktop application, reference datasets, comparative evaluation, reproducibility, performance and final documentation. GUI work may start earlier after an authorized vertical slice. | GUI supports the complete supported workflow; distribution verified on target environment; empirical evaluation of correct/faulty systems and valid/invalid artifacts, including independent and AI-assisted baselines. |
+### Scope
+
+Create a working desktop application using PySide6 with:
+- A main application window with sidebar navigation
+- A dark navy sidebar (#192840) with blue accent for selected items (#2B5388)
+- A light main content area (#F5F7FB) with white content panels (#FFFFFF)
+- A requirements management page with:
+  - Multiline text input for a new natural-language requirement
+  - Compact Add Requirement button (right-aligned below input)
+  - Requirements list with live count, taking most vertical space
+  - Clear ID/text separation (REQ-0001  —  text)
+  - Word wrapping for long/multiline requirements
+- Clear feedback for invalid/blank input and successful additions
+
+Reuse the existing `Requirement` Pydantic model. Generate unique requirement identifiers using a simple mechanism suitable for the current in-memory implementation. Trim leading/trailing whitespace at the application input boundary; preserve internal whitespace, wording, punctuation and capitalization. Successfully added requirements immediately appear in the list. Clear the input after successful addition. For this step, store requirements in memory only. Persistent database storage will be introduced in M2.2. Keep requirement collection and management logic separate from GUI widgets so it can be independently tested and extended later. Provide a simple application entry point so the application can be launched with `python -m framework`.
+
+### GUI design guidelines
+
+- Use conventional PySide6 widgets and layouts
+- Create a clean, modern and consistent appearance
+- Support reasonable window resizing
+- Keep the interface focused on requirements management
+- Do not create nonfunctional navigation tabs or placeholder pages for future components
+- Do not display fake AI analysis or consistency results
+- The GUI should provide real functionality, not merely a visual mockup
+- MainWindow provides application shell and navigation; individual functional pages implemented in separate modules (e.g., RequirementsPage)
+
+### Acceptance criteria
+
+- PySide6 added to runtime dependencies in `pyproject.toml`
+- Application launches with `python -m framework`
+- Main window displays with sidebar navigation and Requirements page
+- Multiline text input accepts natural-language requirements
+- Add Requirement button adds valid requirements to the list
+- Blank/whitespace-only input is rejected with clear feedback
+- Each requirement shows its identifier and original text clearly separated
+- Requirements persist in memory during the session
+- Requirement management logic is separate from GUI widgets
+- All existing tests pass
+- New unit tests for requirement management logic pass
+- Ruff linting and formatting checks pass
+
+### M2.1 status
+
+- [x] Add PySide6 to runtime dependencies
+- [x] Create requirement management logic (separate from GUI)
+- [x] Create unit tests for requirement management logic
+- [x] Create MainWindow with sidebar navigation and QStackedWidget
+- [x] Create RequirementsPage as separate module
+- [x] Create application entry point
+- [x] Run verification (install, tests, lint, format, startup)
+- [x] Update roadmap with actual results
+- [x] Improve application layout with dark sidebar and light content area
+- [x] Improve Requirements page with compact input, expanded list, clear ID/text separation
+- [x] Fix requirement manager correctness (TypeError for non-strings, failed additions don't consume IDs)
+- [x] Update documentation consistency
+- [x] Human review and milestone approval
+
+### M2.1 verification results (Python 3.12.10)
+
+- **Editable install**: Success — package installed with PySide6 6.12.0, Pydantic 2.14.4 and dev dependencies
+- **Pytest**: 100 tests passed (11 new for RequirementManager + 89 existing), 0 failed
+- **Ruff linting**: All checks passed
+- **Ruff formatting**: All 15 files formatted
+- **Application startup**: Entry point module loads successfully; GUI launches with sidebar navigation and Requirements page
+- **Git status**: Clean working tree with only M2.1 changes
+
+#### Test coverage summary for new functionality
+
+| Area | Tests |
+|------|-------|
+| RequirementManager | 11 tests (valid addition, text trimming, blank rejection, non-string rejection, failed additions don't consume IDs, distinct IDs, retrieval, lookup by ID, clear, len/bool, copy semantics) |
+| **Total new tests** | **11 tests passed** |
+| **All tests (including existing)** | **100 tests passed** |
+
+#### Files created
+
+- `src/framework/requirements_manager.py` — Core requirement management logic (independent of GUI)
+- `src/framework/gui/main_window.py` — Main application window with PySide6 sidebar navigation
+- `src/framework/gui/requirements_page.py` — Requirements page widget
+- `src/framework/__main__.py` — Application entry point (`python -m framework`)
+- `tests/test_requirements_manager.py` — Unit tests for RequirementManager
+
+#### Files modified
+
+- `pyproject.toml` — Added PySide6>=6.7 to runtime dependencies
+- `docs/ROADMAP.md` — Updated milestone order, M2.1 details, and research references
+- `docs/DECISIONS.md` — Updated ADRs for incremental development, added GUI design direction
+- `.github/copilot-instructions.md` — Updated current focus to M2.1
+
+## Revised milestone order
+
+The project developers have decided to change the development order from horizontal infrastructure-first development to incremental, feature-oriented development following the actual data flow of the application.
+
+- M0 — Project foundation (completed)
+- M1 — Initial data contracts (completed with the reduced scope of the existing M1.1 implementation)
+- M2 — Requirement Consistency Agent and initial GUI
+- M3 — Test Understanding Agent
+- M4 — Structured Test Specification
+- M5 — Test generation, validation and approval
+- M6 — Execution Engine and observers
+- M7 — Evidence aggregation and runtime validation
+- M8 — Reporting and complete application integration
+- M9 — Research evaluation, optimization and distribution
+
+### M2 — Requirement Consistency Agent and initial GUI
+
+Divided into the following steps:
+
+- M2.1 — Initial desktop GUI and requirement input
+- M2.2 — Persistent requirement repository
+- M2.3 — Syntactic comparison and duplicate detection
+- M2.4 — Semantic similarity and contradiction detection
+- M2.5 — Conflict resolution workflow
+- M2.6 — Accuracy evaluation and investigation of specialized model fine-tuning
+
+Research and model training may take place alongside implementation of the relevant components.
+
+### M3 — Test Understanding Agent
+
+### M4 — Structured Test Specification
+
+### M5 — Test generation, validation and approval
+
+### M6 — Execution Engine and observers
+
+### M7 — Evidence aggregation and runtime validation
+
+### M8 — Reporting and complete application integration
+
+### M9 — Research evaluation, optimization and distribution
 
 ## Deferred research and product decisions
 
-Before M5, investigate suitable requirement datasets and pretrained NLI/embedding models, compare baseline approaches, assess compute and licensing, and decide with the user/advisors whether fine-tuning is warranted. If authorized, train and evaluate a specialized model with separate held-out data and integrate its inference behind a stable interface. No training requirement is assumed at M0. The exact algorithms, GUI toolkit, packaging format and offline policy are deferred. The final GUI is required even if the initial prototype uses a CLI.
+Before M2.4/M2.6, investigate suitable requirement datasets and pretrained NLI/embedding models, compare baseline approaches, assess compute and licensing, and decide with the user/advisors whether fine-tuning is warranted. If authorized, train and evaluate a specialized model with separate held-out data and integrate its inference behind a stable interface. No training requirement is assumed at M0. The exact algorithms, packaging format and offline policy are deferred. The final GUI is required even if the initial prototype uses a CLI. PySide6 is the selected GUI toolkit.
 
 ## First vertical slice (future target)
 
