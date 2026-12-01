@@ -27,3 +27,56 @@ This project is currently under development as part of a Software Engineering Fi
 - [Architecture](docs/ARCHITECTURE.md)
 - [Design Decisions](docs/DECISIONS.md)
 - [Development Roadmap](docs/ROADMAP.md)
+
+## Getting Started
+
+### Prerequisites
+
+- Python 3.12 or later
+- Git
+
+### Installation
+
+Run the following commands from the project root using PowerShell:
+
+```powershell
+# Create a virtual environment
+py -3.12 -m venv .venv
+
+# Activate the virtual environment
+.\.venv\Scripts\Activate.ps1
+
+# Install project and development dependencies
+python -m pip install -e ".[dev]"
+```
+
+All dependencies are defined in `pyproject.toml` and installed automatically by pip.
+
+If PowerShell blocks the activation script, run:
+
+```powershell
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
+```
+
+Then retry the activation command.
+
+### Running the Application
+
+```powershell
+python -m framework
+```
+
+### Running Tests
+
+```powershell
+python -m pytest
+```
+
+### Code Quality Checks
+
+```powershell
+python -m ruff check .
+python -m ruff format --check .
+```
+
+The virtual environment is local to each developer and is excluded from version control.
