@@ -71,3 +71,17 @@ Simplicity must not come at the expense of correctness, reliability, security or
 - Prioritize meaningful tests over test quantity.
 - Verify actual source changes against requested acceptance criteria before reporting completion.
 - Large modules should be reviewed for mixed responsibilities and duplication, but must not be split solely because of their length.
+
+## Cross-platform compatibility
+
+- Maintain compatibility with Windows and macOS wherever practical.
+- Prefer cross-platform Python libraries and `pathlib` for filesystem operations.
+- Avoid hardcoded Windows paths, shell commands and operating-system-specific assumptions.
+- Keep core application logic independent of the operating system.
+- Do not require CUDA or NVIDIA hardware for core framework functionality.
+- Support platform-appropriate hardware acceleration where applicable.
+- Isolate platform-specific functionality behind common interfaces when necessary.
+- Document platform-specific permissions, dependencies and limitations.
+- Ensure tests use portable paths and isolated temporary directories.
+- Do not introduce speculative platform abstraction layers before they are needed.
+- Do not claim compatibility has been verified on an operating system unless it has actually been tested there.
