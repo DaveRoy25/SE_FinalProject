@@ -18,6 +18,7 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.0",
+    "PySide6-Essentials>=6.7",
 ]
 
 [project.optional-dependencies]

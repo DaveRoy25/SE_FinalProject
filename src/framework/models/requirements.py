@@ -4,6 +4,8 @@ These models establish the initial common data language used by the framework's
 components. They are designed to be minimal, validated, and serializable.
 """
 
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -13,6 +15,7 @@ class Requirement(BaseModel):
     Attributes:
         id: Unique identifier supplied by the caller.
         text: Original natural-language requirement text.
+        created_at: Timestamp when the requirement was created.
     """
 
     model_config = ConfigDict(
@@ -23,6 +26,7 @@ class Requirement(BaseModel):
 
     id: str = Field(..., description="Unique identifier supplied by the caller")
     text: str = Field(..., description="Original natural-language requirement")
+    created_at: datetime = Field(default_factory=datetime.now, description="Creation timestamp")
 
     @field_validator("id", "text", mode="before")
     @classmethod

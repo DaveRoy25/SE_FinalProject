@@ -8,7 +8,7 @@ Status: the principles below were endorsed in the implementation review; detaile
 |---|---|---|
 | ADR-001 | Preserve the project book's core architecture, including both named AI agents, pre-execution validation and approval, execution planning and runtime evidence pipeline. | Avoid scope drift into a mere test generator. |
 | ADR-002 | Approved requirements are authoritative for expected behavior; source code and system context help exercise/observe it. | A software bug must not become the expected result. Report contradictions and ambiguities; do not silently rewrite requirements. |
-| ADR-003 | Use formal, validated, versioned JSON/Pydantic contracts with stable IDs and cross-reference checks. | Enables independent components and traceability. Exact schemas are deferred to M1. |
+| ADR-003 | Use formal, validated, versioned JSON/Pydantic contracts with stable IDs and cross-reference checks. | Enables independent components and traceability. Define data contracts incrementally as required by each feature rather than upfront. |
 | ADR-004 | Generated tests perform actions but cannot determine the requirement verdict or fabricate trusted evidence. | Independent observers and validation engine establish outcomes. |
 | ADR-005 | Combine deterministic pre-execution checks with AI semantic review and explicit human approval. | Model self-review alone is insufficient. Changes to approved artifacts require revalidation and reapproval; failed checks block execution. |
 | ADR-006 | Treat generated code as untrusted; use controlled fixtures initially and genuine isolation for arbitrary code. | Approval is not a sandbox. Restrict paths, credentials, network and resources; enforce timeouts and cleanup. A subprocess alone is not security isolation. |
@@ -17,29 +17,72 @@ Status: the principles below were endorsed in the implementation review; detaile
 | ADR-009 | Distinguish PASS, FAIL, INCONCLUSIVE and ERROR. | PASS requires sufficient confirming evidence; FAIL requires evidence of a violation; INCONCLUSIVE means insufficient evidence; ERROR means infrastructure/execution failure. Define precedence and pending states before runtime implementation. |
 | ADR-010 | Prefer deterministic validation for objective rules; use AI only where semantic/visual judgment is needed. | Reduces cost, latency and nondeterminism; retain provenance and uncertainty. |
 | ADR-011 | Keep framework LLM providers interchangeable and independent of the development agent. | Nemotron is the initial coding agent, not a mandatory runtime provider. Track model, prompt/configuration and provider capabilities; support mock responses. |
-| ADR-012 | Build deterministic foundations, then integrate AI into a small end-to-end slice. | Isolate infrastructure failures from model failures. Use reference specifications initially, then generate them automatically. |
+| ADR-012 | Develop and evaluate deterministic and AI-assisted mechanisms incrementally within each functional component. | Isolate infrastructure failures from model failures. Build foundations and integrate AI where it adds measurable value. |
 | ADR-013 | Separate automated software tests from academic evaluation datasets and metrics. | Reference labels measure AI accuracy; users need not supply labels on every run. Evaluate correct and faulty systems and invalid tests. |
 | ADR-014 | Work one milestone at a time, review and test before committing, and keep docs synchronized. | Optimize time to successful implementation, not model throughput or amount of generated code. |
 
-| ADR-015 | Deliver an installable desktop application with a GUI, independent of the core framework. | CLI is an initial development interface only; users ultimately interact through the GUI. |
+| ADR-015 | Develop the desktop GUI alongside application functionality while keeping the core logic independent of the GUI. | The GUI is part of the product, not an afterthought; it evolves with the features it presents. Core logic remains reusable and testable. |
 | ADR-016 | Build a hybrid AI/algorithmic framework with substantive independent engineering, not a prompt/API wrapper. | Implement and test meaningful analysis, selection, execution, evidence and validation logic; evaluate AI assistance against independent baselines. Hosting a model locally alone is not sufficient. |
 | ADR-017 | Investigate specialized local models and evaluation-driven fine-tuning where justified. | Start from pretrained baselines; assess data availability, feasibility and advisor expectations before committing to training. No requirement to train every model or to train a large model from scratch. |
 
 ## Proposed implementation defaults
 
 - Python 3.12, pytest, Ruff, `src/` package layout and `pyproject.toml` for M0. Confirm installed interpreter; report blockers instead of silently changing versions.
-- SQLite with SQLAlchemy for persistence, JSON artifacts, async orchestration where useful, CLI first for development only; desktop GUI later.
+- SQLite (built-in `sqlite3` module) for per-project persistence, JSON artifacts, async orchestration where useful; desktop GUI with PySide6-Essentials.
 - Dedicated execution planning module; exact ownership/API finalized before execution implementation.
 - Bounded regeneration and retries; no implicit approval, unchecked execution or silent fallback.
 - Avoid unnecessary agent frameworks, message brokers, microservices and other heavy infrastructure unless a concrete need is reviewed.
 
+## M2.2 Implementation Decisions
+
+| ID | Decision | Rationale / consequence |
+|---|---|---|
+| ADR-018 | Use Python's built-in `sqlite3` module for persistence; no SQLAlchemy or ORM at this stage. | Keeps dependencies minimal; schema is simple and stable; avoids ORM overhead for straightforward CRUD operations. |
+| ADR-019 | Each framework project has its own directory and SQLite database (`project.db`). | Complete isolation between projects; simple backup/copy; no cross-project contamination; matches user mental model of "project folders". |
+| ADR-020 | Framework project location and tested software source code location are distinct concepts. | The framework stores its own data (requirements, metadata) separately from the software under test. Source code is only referenced, never copied or modified. |
+| ADR-021 | Source code directory is optional at project creation and can be updated later. | Requirements can be captured before implementation exists; supports iterative development workflows. |
+| ADR-022 | Requirement IDs (REQ-XXXX) are unique within a project but may repeat across projects. | Simple sequential numbering per project; no need for globally unique IDs; matches user expectation of "first requirement in this project". |
+| ADR-023 | `RequirementManager.clear()` raises `NotImplementedError` for persistent storage. | Prevents accidental deletion of persisted requirements; project-level operations (delete project) are separate and not implemented in M2.2. |
+| ADR-024 | Recent projects persisted via `QSettings` (platform-native: registry on Windows, plist on macOS, INI on Linux). | No additional dependencies; automatic platform-appropriate storage; survives application restarts. |
+| ADR-025 | Welcome screen is the initial view; project workspace shown after project open/create. | Clear separation between project management and requirement management; matches common desktop application patterns. |
+| ADR-026 | Database schema version stored in `schema_info` table for future migrations. | Enables schema evolution without breaking existing projects; version checked on open. |
+| ADR-027 | Parameterized SQL queries and explicit transactions for all database operations. | Prevents SQL injection; ensures atomicity; protects against partial writes on failure. |
+| ADR-028 | Source code directory is validated for existence when set, but missing directory doesn't block project access. | User notified of missing source but can still work with requirements; supports workflows where source moves temporarily. |
+| ADR-029 | Requirements currently have persistent storage but have not yet undergone consistency analysis or approval. | Requirement consistency analysis and approval workflow are deferred to M2.3+. |
+
+## GUI design direction
+
+- Dark navy navigation sidebar (#192840) on the left with blue accent for selected items (#2B5388)
+- Light main content area (#F5F7FB) on the right with white content panels (#FFFFFF)
+- Primary actions use blue (#285B99)
+- Primary text: #1E293B, Secondary text: #64748B, Borders: #E2E8F0
+- MainWindow provides application shell and navigation; individual functional pages implemented in separate modules (e.g., RequirementsPage)
+- Incremental functional pages added to sidebar as milestones progress
+- No placeholder pages or nonfunctional navigation controls
+- **PySide6-Essentials is the selected GUI dependency.**
+- **GUI development occurs alongside functional development.**
+- **MainWindow owns the application shell and a dedicated Sidebar widget.**
+- **Shared GUI styling is centralized in styles.py.**
+
 ## Deferred decisions
 
-Exact schemas and cardinalities (M1); storage versioning mechanics; observer lifecycle/event transport; action API and sandbox design; runtime checkpoint scheduling and verdict aggregation; LLM provider capabilities and prompt/version policy; GUI toolkit, packaging and device support; cloud/local deployment policy and whether fully offline operation is required; specialized model selection, training datasets, algorithms and fine-tuning feasibility; evaluation dataset sizes and numerical acceptance thresholds. These are not tasks for M0.
+Storage versioning mechanics; observer lifecycle/event transport; action API and sandbox design; runtime checkpoint scheduling and verdict aggregation; LLM provider capabilities and prompt/version policy; packaging and device support; cloud/local deployment policy and whether fully offline operation is required; specialized model selection, training datasets, algorithms and fine-tuning feasibility; evaluation dataset sizes and numerical acceptance thresholds. These are not tasks for M0.
 
 ## Academic contribution guardrail
 
 The lecturers have warned about projects whose apparent backend intelligence consists largely of AI API calls. Our response is to implement and evaluate independently meaningful mechanisms, not to disguise API calls or assume fine-tuning automatically satisfies academic expectations. Candidate approaches include requirement retrieval/NLI/constraint analysis, Python static interface analysis, capability-based observer selection and deterministic test generation/validation where appropriate. Confirm advisor expectations before committing substantial training effort. These candidates are deferred, not M0 deliverables.
+
+## Development principles for incremental feature-oriented development
+
+| ID | Principle | Rationale |
+|---|---|---|
+| DP-001 | Prioritize working, independently testable features. | Each step delivers verifiable functionality that can be reviewed and approved. |
+| DP-002 | Follow the actual application data flow. | Implementation order matches how data moves through the system, not abstract layers. |
+| DP-003 | Introduce data models, dependencies and abstractions when needed. | Avoid premature infrastructure; add complexity only when it solves a real problem. |
+| DP-004 | Develop the GUI incrementally alongside application functionality. | The GUI is part of the product, not an afterthought; it evolves with the features it presents. |
+| DP-005 | Keep GUI code separate from underlying application logic. | Enables independent testing, reuse, and future UI technology changes. |
+| DP-006 | Each independently working step may be reviewed, approved and committed separately. | Supports incremental delivery and reduces integration risk. |
+| DP-007 | Do not automatically advance to the next step. | Human review and approval required before proceeding. |
 
 ## Book consistency review (retain for future academic revision)
 

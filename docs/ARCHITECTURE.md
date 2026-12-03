@@ -52,7 +52,9 @@ The execution engine runs test actions concurrently with active observers; the d
 
 ## Desktop application boundary
 
-The final product is an installable desktop GUI. The GUI calls application/orchestration services rather than directly invoking model APIs, observers or storage. The GUI presents requirements, conflict resolution, specifications, test approval, execution progress, cancellation, evidence and reports. Long-running work must not block the UI thread; expose progress, errors and cancellation through the application boundary. Keep a CLI or programmatic interface for development and automated tests. The GUI toolkit, installer and exact UI layout are deferred; PySide6 is a candidate, not a requirement. GUI of the framework is distinct from GUI observation of the software under test.
+The final product is an installable desktop GUI. The GUI calls application/orchestration services rather than directly invoking model APIs, observers or storage. The GUI presents requirements, conflict resolution, specifications, test approval, execution progress, cancellation, evidence and reports. Long-running work must not block the UI thread; expose progress, errors and cancellation through the application boundary. Keep a CLI or programmatic interface for development and automated tests. **PySide6-Essentials is the selected GUI toolkit.** GUI of the framework is distinct from GUI observation of the software under test.
+
+**MainWindow** owns the application shell and a dedicated **Sidebar** widget. **Shared GUI styling is centralized in styles.py.**
 
 ## Hybrid AI and algorithmic design
 
@@ -85,4 +87,4 @@ Generated code is untrusted. Initially run only controlled fixtures with restric
 
 ## Technology direction
 
-Book baseline: Python, JSON, Pydantic, SQLAlchemy, OpenAI libraries, Requests, Watchdog, OpenCV and Git/GitHub. Proposed implementation defaults: Python 3.12, pytest, Ruff, SQLite, asyncio/subprocess and CLI for initial integration; desktop GUI toolkit and packaging deferred. Add dependencies when needed, not all at M0. LLM provider abstraction must support capability differences and mock testing; no vendor-specific coupling in domain or runtime components. No heavy agent framework or distributed infrastructure without a reviewed need.
+Book baseline: Python, JSON, Pydantic, SQLAlchemy, OpenAI libraries, Requests, Watchdog, OpenCV and Git/GitHub. Proposed implementation defaults: Python 3.12, pytest, Ruff, SQLite, asyncio/subprocess; desktop GUI with PySide6-Essentials. Add dependencies when needed, not all at M0. LLM provider abstraction must support capability differences and mock testing; no vendor-specific coupling in domain or runtime components. No heavy agent framework or distributed infrastructure without a reviewed need.
