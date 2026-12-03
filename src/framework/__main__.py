@@ -9,7 +9,6 @@ from __future__ import annotations
 import sys
 
 from framework.gui.main_window import run_application
-from framework.requirements_manager import RequirementManager
 
 
 def main() -> int:
@@ -18,8 +17,7 @@ def main() -> int:
     Returns:
         Exit code (0 for success, non-zero for error).
     """
-    manager = RequirementManager()
-    return run_application(manager)
+    return run_application()
 
 
 if __name__ == "__main__":

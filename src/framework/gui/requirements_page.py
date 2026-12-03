@@ -16,7 +16,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from framework.gui.styles import (
+    CONTENT_PANEL_STYLE,
+    LIST_WIDGET_STYLE,
+    PRIMARY_BUTTON_STYLE,
+    REQUIREMENTS_COUNT_LABEL_STYLE,
+    REQUIREMENTS_INPUT_LABEL_STYLE,
+    REQUIREMENTS_STATUS_LABEL_STYLE,
+    TEXT_EDIT_STYLE,
+)
 from framework.requirements_manager import RequirementManager
+from framework.storage import DatabaseError, ProjectStorageError
 
 
 class RequirementsPage(QWidget):
@@ -35,25 +45,19 @@ class RequirementsPage(QWidget):
         """Set up the requirements page UI."""
         layout = QVBoxLayout(self)
         layout.setSpacing(16)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(20, 20, 20, 20)  # Consistent outer margins
 
         # Input panel
         input_panel = QFrame()
         input_panel.setObjectName("inputPanel")
-        input_panel.setStyleSheet("""
-            QFrame#inputPanel {
-                background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 8px;
-            }
-        """)
+        input_panel.setStyleSheet(CONTENT_PANEL_STYLE)
         input_layout = QVBoxLayout(input_panel)
         input_layout.setSpacing(12)
         input_layout.setContentsMargins(20, 16, 20, 16)
 
         # Label above input
         input_label = QLabel("New Requirement")
-        input_label.setStyleSheet("font-size: 14px; font-weight: 600; color: #1E293B;")
+        input_label.setStyleSheet(REQUIREMENTS_INPUT_LABEL_STYLE)
         input_layout.addWidget(input_label)
 
         # Text input
@@ -63,20 +67,7 @@ class RequirementsPage(QWidget):
             "Example: The system shall validate user input before processing."
         )
         self._requirement_input.setFixedHeight(72)
-        self._requirement_input.setStyleSheet("""
-            QTextEdit {
-                border: 1px solid #E2E8F0;
-                border-radius: 6px;
-                padding: 10px 12px;
-                font-size: 13px;
-                background-color: #FAFAFA;
-                color: #1E293B;
-            }
-            QTextEdit:focus {
-                border: 2px solid #285B99;
-                background-color: #FFFFFF;
-            }
-        """)
+        self._requirement_input.setStyleSheet(TEXT_EDIT_STYLE)
         input_layout.addWidget(self._requirement_input)
 
         # Add button - right aligned
@@ -85,27 +76,7 @@ class RequirementsPage(QWidget):
         self._add_button = QPushButton("Add Requirement")
         self._add_button.setFixedHeight(36)
         self._add_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._add_button.setStyleSheet("""
-            QPushButton {
-                background-color: #285B99;
-                color: #FFFFFF;
-                border: none;
-                border-radius: 6px;
-                font-size: 13px;
-                font-weight: 600;
-                padding: 0 20px;
-            }
-            QPushButton:hover {
-                background-color: #1E4A7A;
-            }
-            QPushButton:pressed {
-                background-color: #163A5E;
-            }
-            QPushButton:disabled {
-                background-color: #CBD5E1;
-                color: #94A3B8;
-            }
-        """)
+        self._add_button.setStyleSheet(PRIMARY_BUTTON_STYLE)
         button_layout.addWidget(self._add_button)
         input_layout.addLayout(button_layout)
 
@@ -114,13 +85,7 @@ class RequirementsPage(QWidget):
         # Requirements list panel
         list_panel = QFrame()
         list_panel.setObjectName("listPanel")
-        list_panel.setStyleSheet("""
-            QFrame#listPanel {
-                background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 8px;
-            }
-        """)
+        list_panel.setStyleSheet(CONTENT_PANEL_STYLE)
         list_layout = QVBoxLayout(list_panel)
         list_layout.setSpacing(12)
         list_layout.setContentsMargins(20, 16, 20, 16)
@@ -130,44 +95,20 @@ class RequirementsPage(QWidget):
         list_header.setSpacing(12)
 
         list_label = QLabel("Requirements")
-        list_label.setStyleSheet("font-size: 14px; font-weight: 600; color: #1E293B;")
+        list_label.setStyleSheet(REQUIREMENTS_INPUT_LABEL_STYLE)
         list_header.addWidget(list_label)
 
         list_header.addStretch()
 
         self._count_label = QLabel("0 requirements")
-        self._count_label.setStyleSheet("font-size: 13px; color: #64748B;")
+        self._count_label.setStyleSheet(REQUIREMENTS_COUNT_LABEL_STYLE)
         list_header.addWidget(self._count_label)
 
         list_layout.addLayout(list_header)
 
         # Requirements list
         self._requirements_list = QListWidget()
-        self._requirements_list.setStyleSheet("""
-            QListWidget {
-                border: 1px solid #E2E8F0;
-                border-radius: 6px;
-                background-color: #FAFAFA;
-                font-size: 13px;
-                color: #1E293B;
-                outline: none;
-            }
-            QListWidget::item {
-                padding: 12px 16px;
-                border-bottom: 1px solid #F1F5F9;
-            }
-            QListWidget::item:selected {
-                background-color: #EFF6FF;
-                color: #1E293B;
-                border-left: 3px solid #285B99;
-            }
-            QListWidget::item:hover {
-                background-color: #F8FAFC;
-            }
-            QListWidget::item:last {
-                border-bottom: none;
-            }
-        """)
+        self._requirements_list.setStyleSheet(LIST_WIDGET_STYLE)
         self._requirements_list.setAlternatingRowColors(False)
         self._requirements_list.setWordWrap(True)
         self._requirements_list.setTextElideMode(Qt.TextElideMode.ElideNone)
@@ -177,7 +118,7 @@ class RequirementsPage(QWidget):
 
         # Status bar
         self._status_label = QLabel("Ready")
-        self._status_label.setStyleSheet("color: #64748B; font-size: 12px; padding: 8px 0;")
+        self._status_label.setStyleSheet(REQUIREMENTS_STATUS_LABEL_STYLE)
         layout.addWidget(self._status_label)
 
     def _connect_signals(self) -> None:
@@ -206,31 +147,67 @@ class RequirementsPage(QWidget):
             )
             return
 
+        # Step 1: Save the requirement
+        requirement = None
         try:
             requirement = self._manager.add_requirement(text)
-            self._requirement_input.clear()
-            self._refresh_requirements_list()
-            self._status_label.setText(f"Added requirement {requirement.id}")
-            self.requirement_added.emit(requirement.id)
         except ValueError as e:
+            # Validation error - keep input, show error
             QMessageBox.warning(
                 self,
                 "Invalid Input",
                 str(e),
                 QMessageBox.StandardButton.Ok,
             )
+            return
+        except (DatabaseError, ProjectStorageError) as e:
+            # Storage error - preserve input, show meaningful error
+            QMessageBox.critical(
+                self,
+                "Failed to Save Requirement",
+                f"Could not save requirement to database:\n{e}\n\n"
+                "Your input has been preserved. Please try again.",
+                QMessageBox.StandardButton.Ok,
+            )
+            return
+
+        # Step 2: Clear input only after successful save
+        self._requirement_input.clear()
+
+        # Step 3: Refresh the display
+        try:
+            self._refresh_requirements_list()
+        except Exception as e:
+            # Refresh failed but requirement was saved
+            QMessageBox.warning(
+                self,
+                "Display Refresh Failed",
+                f"Requirement {requirement.id} was saved successfully, "
+                f"but the display could not be refreshed:\n{e}\n\n"
+                "The requirement will appear after restarting the application.",
+                QMessageBox.StandardButton.Ok,
+            )
+            self._status_label.setText(f"Saved {requirement.id} (display refresh failed)")
+            return
+
+        # Success
+        self._status_label.setText(f"Added requirement {requirement.id}")
+        self.requirement_added.emit(requirement.id)
 
     def _refresh_requirements_list(self) -> None:
         """Refresh the requirements list display."""
+        # Fetch requirements once to avoid repeated queries
+        requirements = self._manager.get_requirements()
+
         self._requirements_list.clear()
 
-        for req in self._manager.get_requirements():
+        for req in requirements:
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.DisplayRole, f"{req.id}  —  {req.text}")
             item.setToolTip(f"ID: {req.id}\nText: {req.text}")
             self._requirements_list.addItem(item)
 
-        count = len(self._manager)
+        count = len(requirements)
         self._count_label.setText(f"{count} requirement{'s' if count != 1 else ''}")
         if count == 0:
             self._status_label.setText("No requirements yet")

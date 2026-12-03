@@ -30,7 +30,7 @@ The original Phase A project book in `docs/` is the academic baseline. These Mar
 - Keep LLM providers configurable and domain/runtime logic independent from vendor SDKs. Prefer deterministic validation where feasible; use mocks for ordinary tests. Do not make live API calls unless the task explicitly requires them.
 - Generated code is untrusted. User approval and subprocesses are not security sandboxes. Use controlled fixtures until isolation is designed; restrict capabilities and secrets; do not execute arbitrary generated code on the host.
 
-- The final product is an installable desktop GUI application. Keep core logic independent of UI technology; the initial CLI is for development, not the final deliverable. Use orchestration services as the UI boundary. Do not build the GUI during M0.
+- The final product is an installable desktop GUI application. Keep core logic independent of UI technology; GUI development occurs alongside functional development. Use orchestration services as the UI boundary.
 - Do not implement the framework as a collection of prompts or API wrappers. Build meaningful independently testable analysis, decision, execution and validation logic. Use AI selectively where it adds measurable value, and preserve deterministic alternatives where appropriate. Do not hide model dependence or claim unsupported academic contributions.
 - Investigate specialized pretrained/local models and fine-tuning at the appropriate milestone; do not assume custom training, a particular dataset, model, toolkit or offline-only deployment is already approved. Separate training/evaluation from runtime inference and prevent data leakage. No ML dependencies, training or live inference in M0.
 
@@ -40,7 +40,7 @@ Python with type hints, clear module boundaries, useful docstrings and explicit 
 
 ## Current focus
 
-Read the current milestone in `docs/ROADMAP.md`. M0 and M1.1 are completed. M2.1 — Initial Requirements Manager GUI is authorized for implementation. Stop after satisfying the authorized milestone and report results for review.
+Read the current milestone in `docs/ROADMAP.md`. M0, M1.1, M2.1 and M2.2 are completed and approved. M2.3 — Syntactic comparison and duplicate detection is the next milestone, pending explicit implementation authorization. Stop after satisfying the authorized milestone and report results for review.
 
 ## Coding style and simplicity
 
@@ -58,3 +58,16 @@ Read the current milestone in `docs/ROADMAP.md`. M0 and M1.1 are completed. M2.1
 - Prefer code that the project developers can easily understand, explain, debug and maintain themselves.
 
 Simplicity must not come at the expense of correctness, reliability, security or meaningful validation.
+
+## Modularity principles
+
+- Split modules according to responsibilities, not arbitrary line counts.
+- Keep GUI, application logic, persistence, AI components and execution infrastructure appropriately separated.
+- Prefer small, focused, readable modules.
+- Centralize genuinely reusable functionality and styling.
+- Do not introduce unnecessary abstractions or speculative infrastructure.
+- Avoid large miscellaneous utility modules.
+- Keep comments and docstrings concise.
+- Prioritize meaningful tests over test quantity.
+- Verify actual source changes against requested acceptance criteria before reporting completion.
+- Large modules should be reviewed for mixed responsibilities and duplication, but must not be split solely because of their length.

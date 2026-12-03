@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-**Current milestone: M2.1 — Initial Requirements Manager GUI (completed).** Status: M0, M1.1 and M2.1 have been implemented, verified and approved. The desktop application includes a reusable main window, sidebar navigation, a dedicated Requirements page and in-memory requirement management. The next milestone is M2.2 — Project management and persistent requirement storage, pending explicit authorization. Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
+**Current milestone: M2.2 — Project management and persistent requirement storage (implemented, verified and approved).** Status: M0, M1.1, M2.1 and M2.2 have been implemented, verified and approved. The desktop application includes a reusable main window, sidebar navigation, a dedicated Requirements page, a Welcome screen for project management, and persistent SQLite-based requirement storage per project. The next milestone is M2.3 — Syntactic comparison and duplicate detection, pending explicit authorization. Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
 
 ## M0 — Project foundation
 
@@ -241,6 +241,127 @@ Reuse the existing `Requirement` Pydantic model. Generate unique requirement ide
 - `docs/DECISIONS.md` — Updated ADRs for incremental development, added GUI design direction
 - `.github/copilot-instructions.md` — Updated current focus to M2.1
 
+## M2.2 — Project Management and Persistent Requirement Storage
+
+### Scope
+
+Transform the application from an in-memory Requirements Manager into a project-based desktop application with persistent, isolated requirement storage.
+
+At the end of this milestone, a user should be able to:
+
+- Create a new framework project with name, location, and optional source code directory
+- Open an existing project
+- View and reopen recently accessed projects
+- Add requirements to a specific project
+- Close and reopen the application without losing requirements
+- Switch between projects without mixing their data
+- Update the associated source code directory after project creation
+
+### Implementation
+
+**Project Model** (`src/framework/models/project.py`):
+- `Project` dataclass with stable UUID, name, project directory, optional source code directory, timestamps
+- JSON serialization for database storage
+
+**SQLite Storage** (`src/framework/storage.py`):
+- Per-project SQLite database (`project.db`) in project directory
+- Schema: `schema_info`, `project_metadata`, `requirements` tables
+- Parameterized queries, transactions, foreign keys enabled
+- Project isolation: each project has its own database file
+- Error handling with custom exceptions (`ProjectNotFoundError`, `ProjectExistsError`, `DatabaseError`)
+
+**RequirementManager Adaptation** (`src/framework/requirements_manager.py`):
+- Now uses `ProjectStorage` for persistence instead of in-memory list
+- Preserves existing validation behavior (trimming, type checking, ID generation)
+- `clear()` raises `NotImplementedError` to prevent accidental data loss
+- Requirement IDs continue correctly across application restarts
+
+**Welcome Screen** (`src/framework/gui/welcome_screen.py`):
+- Create New Project dialog with project name, location, optional source code directory
+- Open Existing Project with directory validation
+- Recent Projects list with double-click to open, remove option
+- Persisted via QSettings across application restarts
+- Graceful handling of missing/moved projects
+
+**MainWindow Updates** (`src/framework/gui/main_window.py`):
+- Shows welcome screen on startup
+- Displays active project name and source code directory in sidebar
+- "Change Source Directory" and "Close Project" actions
+- Requirements page shows only current project's requirements
+- Clean project switching without stale data
+
+### Acceptance Criteria
+
+- [x] Application launches with welcome screen
+- [x] Create new project with validation (name required, no overwrite, optional source dir)
+- [x] Open existing project validates framework project database
+- [x] Recent projects persist across restarts via QSettings
+- [x] Requirements persist in project database immediately on addition
+- [x] Requirement IDs (REQ-0001, REQ-0002...) continue correctly after reopen
+- [x] Different projects have isolated requirement storage (same IDs allowed)
+- [x] Source code directory can be set/updated after project creation
+- [x] Clear error messages for invalid paths, existing databases, missing projects
+- [x] All existing tests pass, new tests for persistence and isolation
+
+### M2.2 verification results (Python 3.12.10)
+
+- **Editable install**: Success — package installed with PySide6-Essentials 6.12.0, Pydantic 2.14.4 and dev dependencies
+- **Pytest**: 174 tests passed (18 GUI integration + 54 Storage + 13 RequirementManager persistent + 89 existing), 0 failed
+- **Ruff linting**: All checks passed
+- **Ruff formatting**: All 24 files formatted
+- **pip check**: No broken requirements
+- **Application startup**: Entry point module loads successfully; GUI launches with welcome screen
+- **Manual acceptance tests**: 11/11 passed (project creation, opening, recent projects, requirement CRUD, source directory management, project switching, error handling, ID format validation, database protection, persistence across restarts, GUI state transitions)
+
+#### Test coverage summary for new functionality
+
+| Area | Tests |
+|------|-------|
+| ProjectStorage | 54 tests (initialization, open, CRUD, isolation, metadata, errors, ID format validation) |
+| RequirementManager (persistent) | 13 tests (add, validation, persistence, reopen, ID continuation, isolation) |
+| GUI Integration | 18 tests (MainWindow, Sidebar, CreateProjectDialog, recent projects, failure scenarios) |
+| **Total new tests** | **85 tests passed** |
+| **All tests (including existing)** | **174 tests passed** |
+
+#### Files created
+
+- `src/framework/models/project.py` — Project data model with UUID, timestamps, serialization
+- `src/framework/storage.py` — SQLite-based persistent storage with schema and error handling
+- `src/framework/gui/welcome_screen.py` — Welcome screen with project creation, opening, recent projects
+- `src/framework/gui/sidebar.py` — Dedicated Sidebar widget with navigation and project state
+- `src/framework/gui/styles.py` — Centralized shared GUI styling
+- `src/framework/gui/create_project_dialog.py` — Create Project Dialog with validation
+- `tests/test_storage.py` — Unit tests for ProjectStorage
+- `tests/test_gui_integration.py` — GUI integration tests for MainWindow, Sidebar, CreateProjectDialog
+
+#### Files modified
+
+- `src/framework/models/__init__.py` — Export Project model
+- `src/framework/models/requirements.py` — Added `created_at` field to Requirement
+- `src/framework/requirements_manager.py` — Adapted for persistent storage backend
+- `src/framework/gui/main_window.py` — Added welcome screen, project workspace, recent projects; owns Sidebar
+- `src/framework/__main__.py` — Simplified entry point
+- `docs/ROADMAP.md` — Added M2.2 details
+- `docs/DECISIONS.md` — Updated with storage decisions
+- `.github/copilot-instructions.md` — Updated current focus and modularity principles
+
+### M2.2 status
+
+- [x] Project Model implementation
+- [x] SQLite Storage implementation
+- [x] RequirementManager adaptation for persistence
+- [x] Welcome Screen implementation
+- [x] MainWindow updates (welcome screen, project workspace, recent projects)
+- [x] Sidebar widget implementation
+- [x] Create Project Dialog with validation
+- [x] Shared GUI styling (styles.py)
+- [x] Canonical requirement ID validation (REQ-XXXX format)
+- [x] Automated test suite (174 tests passing)
+- [x] Manual acceptance tests (11/11 passing)
+- [x] Ruff linting and formatting checks passing
+- [x] pip check passing
+- [x] Human review and milestone approval
+
 ## Revised milestone order
 
 The project developers have decided to change the development order from horizontal infrastructure-first development to incremental, feature-oriented development following the actual data flow of the application.
@@ -285,7 +406,7 @@ Research and model training may take place alongside implementation of the relev
 
 ## Deferred research and product decisions
 
-Before M2.4/M2.6, investigate suitable requirement datasets and pretrained NLI/embedding models, compare baseline approaches, assess compute and licensing, and decide with the user/advisors whether fine-tuning is warranted. If authorized, train and evaluate a specialized model with separate held-out data and integrate its inference behind a stable interface. No training requirement is assumed at M0. The exact algorithms, packaging format and offline policy are deferred. The final GUI is required even if the initial prototype uses a CLI. PySide6 is the selected GUI toolkit.
+Before M2.4/M2.6, investigate suitable requirement datasets and pretrained NLI/embedding models, compare baseline approaches, assess compute and licensing, and decide with the user/advisors whether fine-tuning is warranted. If authorized, train and evaluate a specialized model with separate held-out data and integrate its inference behind a stable interface. No training requirement is assumed at M0. The exact algorithms, packaging format and offline policy are deferred. **PySide6-Essentials is the selected GUI toolkit. GUI development occurs alongside functional development.**
 
 ## First vertical slice (future target)
 
@@ -294,3 +415,11 @@ Requirement: When a controlled application receives invalid numeric input, it sh
 ## Milestone workflow
 
 Inspect relevant documentation → implement only authorized scope → run tests → repair failures → independent review → user approves → commit when authorized. Update this roadmap with actual results and decisions; do not auto-advance milestones.
+
+## Remaining non-blocking testing improvements
+
+The following testing improvements are identified but do not block M2.2 approval:
+
+- **Isolate QSettings before MainWindow construction**: Current tests patch QSettings after MainWindow instantiation. Future tests should use a fixture that provides isolated QSettings before MainWindow construction to ensure complete isolation from developer settings.
+
+- **Strengthen MainWindow-level existing database protection regression test**: The current test `test_create_existing_project_preserves_database` verifies byte-for-byte database preservation when attempting to create an existing project via CreateProjectDialog. This could be strengthened by also testing the MainWindow's `_on_project_created` error handling path directly, and by testing edge cases such as concurrent access attempts.

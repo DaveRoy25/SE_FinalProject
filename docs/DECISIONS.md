@@ -28,10 +28,27 @@ Status: the principles below were endorsed in the implementation review; detaile
 ## Proposed implementation defaults
 
 - Python 3.12, pytest, Ruff, `src/` package layout and `pyproject.toml` for M0. Confirm installed interpreter; report blockers instead of silently changing versions.
-- SQLite with SQLAlchemy for persistence, JSON artifacts, async orchestration where useful; desktop GUI with PySide6.
+- SQLite (built-in `sqlite3` module) for per-project persistence, JSON artifacts, async orchestration where useful; desktop GUI with PySide6-Essentials.
 - Dedicated execution planning module; exact ownership/API finalized before execution implementation.
 - Bounded regeneration and retries; no implicit approval, unchecked execution or silent fallback.
 - Avoid unnecessary agent frameworks, message brokers, microservices and other heavy infrastructure unless a concrete need is reviewed.
+
+## M2.2 Implementation Decisions
+
+| ID | Decision | Rationale / consequence |
+|---|---|---|
+| ADR-018 | Use Python's built-in `sqlite3` module for persistence; no SQLAlchemy or ORM at this stage. | Keeps dependencies minimal; schema is simple and stable; avoids ORM overhead for straightforward CRUD operations. |
+| ADR-019 | Each framework project has its own directory and SQLite database (`project.db`). | Complete isolation between projects; simple backup/copy; no cross-project contamination; matches user mental model of "project folders". |
+| ADR-020 | Framework project location and tested software source code location are distinct concepts. | The framework stores its own data (requirements, metadata) separately from the software under test. Source code is only referenced, never copied or modified. |
+| ADR-021 | Source code directory is optional at project creation and can be updated later. | Requirements can be captured before implementation exists; supports iterative development workflows. |
+| ADR-022 | Requirement IDs (REQ-XXXX) are unique within a project but may repeat across projects. | Simple sequential numbering per project; no need for globally unique IDs; matches user expectation of "first requirement in this project". |
+| ADR-023 | `RequirementManager.clear()` raises `NotImplementedError` for persistent storage. | Prevents accidental deletion of persisted requirements; project-level operations (delete project) are separate and not implemented in M2.2. |
+| ADR-024 | Recent projects persisted via `QSettings` (platform-native: registry on Windows, plist on macOS, INI on Linux). | No additional dependencies; automatic platform-appropriate storage; survives application restarts. |
+| ADR-025 | Welcome screen is the initial view; project workspace shown after project open/create. | Clear separation between project management and requirement management; matches common desktop application patterns. |
+| ADR-026 | Database schema version stored in `schema_info` table for future migrations. | Enables schema evolution without breaking existing projects; version checked on open. |
+| ADR-027 | Parameterized SQL queries and explicit transactions for all database operations. | Prevents SQL injection; ensures atomicity; protects against partial writes on failure. |
+| ADR-028 | Source code directory is validated for existence when set, but missing directory doesn't block project access. | User notified of missing source but can still work with requirements; supports workflows where source moves temporarily. |
+| ADR-029 | Requirements currently have persistent storage but have not yet undergone consistency analysis or approval. | Requirement consistency analysis and approval workflow are deferred to M2.3+. |
 
 ## GUI design direction
 
@@ -42,6 +59,10 @@ Status: the principles below were endorsed in the implementation review; detaile
 - MainWindow provides application shell and navigation; individual functional pages implemented in separate modules (e.g., RequirementsPage)
 - Incremental functional pages added to sidebar as milestones progress
 - No placeholder pages or nonfunctional navigation controls
+- **PySide6-Essentials is the selected GUI dependency.**
+- **GUI development occurs alongside functional development.**
+- **MainWindow owns the application shell and a dedicated Sidebar widget.**
+- **Shared GUI styling is centralized in styles.py.**
 
 ## Deferred decisions
 
