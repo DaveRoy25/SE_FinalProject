@@ -40,7 +40,17 @@ Python with type hints, clear module boundaries, useful docstrings and explicit 
 
 ## Current focus
 
-Read the current milestone in `docs/ROADMAP.md`. M0, M1.1, M2.1 and M2.2 are completed and approved. M2.3 — Syntactic comparison and duplicate detection is the next milestone, pending explicit implementation authorization. Stop after satisfying the authorized milestone and report results for review.
+Read the current milestone in `docs/ROADMAP.md`. M0, M1.1, M2.1, M2.2 and M2.3 are completed and approved.
+
+M2.4 — Local AI and Optimized Semantic Analysis is the next milestone, pending explicit implementation authorization.
+
+Before implementing M2.4, review `docs/REQUIREMENT_CONSISTENCY_AGENT.md` for the proposed architecture, mathematical foundations, matrix-based candidate retrieval, bidirectional NLI analysis and offline execution requirements.
+
+Model selection, similarity thresholds and classification rules must be based on experimental results rather than assumptions.
+
+Do not introduce model dependencies into the main application before the preliminary experiments have been reviewed and approved.
+
+Stop after satisfying the authorized milestone or subtask and report results for human review. Do not automatically advance to subsequent milestones.
 
 ## Coding style and simplicity
 

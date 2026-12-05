@@ -156,6 +156,7 @@ class TestMainWindow:
         window = MainWindow()
         window._settings = isolated_settings
         window._load_recent_projects()
+        window.show()  # Show window for visibility checks
 
         # Open the project
         window._on_recent_project_selected(project_dir)
@@ -174,20 +175,25 @@ class TestMainWindow:
 
         monkeypatch.setattr(window._current_manager, "add_requirement", mock_add_requirement)
 
-        # Mock QMessageBox.critical to avoid showing dialog
-        with patch.object(
-            QMessageBox, "critical", return_value=QMessageBox.StandardButton.Ok
-        ) as mock_critical:
-            # Click the actual Add Requirement button
-            req_page._add_button.click()
+        # Click the actual Add Requirement button
+        req_page._add_button.click()
 
-            # Verify error was reported
-            mock_critical.assert_called_once()
-            args, kwargs = mock_critical.call_args
-            # QMessageBox.critical(parent, title, message, buttons)
-            assert "Failed to Save Requirement" in args[1]  # title
-            assert "Simulated database error" in args[2]  # message
-            assert "Your input has been preserved" in args[2]  # message
+        # Wait for analysis to complete
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify error was reported in result panel (inline feedback)
+        assert req_page._result_panel.isVisible(), (
+            "Result panel should be visible after persistence error"
+        )
+        assert (
+            "Analysis Failed" in req_page._result_panel._header_label.text()
+            or "Failed to save requirement" in req_page._result_panel._explanation_label.text()
+        )
 
         # Input should remain unchanged
         assert req_page._requirement_input.toPlainText() == test_text
@@ -209,6 +215,7 @@ class TestMainWindow:
         window = MainWindow()
         window._settings = isolated_settings
         window._load_recent_projects()
+        window.show()  # Show window for visibility checks
 
         # Open the project
         window._on_recent_project_selected(project_dir)
@@ -227,20 +234,24 @@ class TestMainWindow:
 
         monkeypatch.setattr(req_page, "_refresh_requirements_list", mock_refresh)
 
-        # Mock QMessageBox.warning to capture the message
-        with patch.object(
-            QMessageBox, "warning", return_value=QMessageBox.StandardButton.Ok
-        ) as mock_warning:
-            # Click add button - this should succeed in saving
-            req_page._add_button.click()
+        # Click add button - this should succeed in saving
+        req_page._add_button.click()
 
-            # Verify warning was shown for display refresh failure, not save failure
-            mock_warning.assert_called_once()
-            args, kwargs = mock_warning.call_args
-            # QMessageBox.warning(parent, title, message, buttons)
-            assert "Display Refresh Failed" in args[1]  # title
-            assert "was saved successfully" in args[2]  # message
-            assert "Display refresh failed" in args[2]  # message
+        # Wait for analysis to complete
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify warning was shown in result panel (inline feedback, not QMessageBox)
+        assert req_page._result_panel.isVisible(), (
+            "Result panel should be visible after refresh failure"
+        )
+        assert "Warning" in req_page._result_panel._header_label.text()
+        assert "was saved successfully" in req_page._result_panel._explanation_label.text()
+        assert "Display refresh failed" in req_page._result_panel._explanation_label.text()
 
         # Input should be cleared (save succeeded)
         assert req_page._requirement_input.toPlainText() == ""
@@ -545,3 +556,379 @@ class TestCreateProjectDialog:
 
         # Field should still be read-only
         assert dialog._source_dir_edit.isReadOnly()
+
+
+class TestRequirementsPageRegression:
+    """Focused regression tests for RequirementsPage M2.3 functionality."""
+
+    def test_duplicate_rejection_does_not_consume_id(self, qapp, isolated_settings, tmp_path):
+        """Duplicate rejection does not consume a requirement ID."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Add first requirement
+        req_page._requirement_input.setPlainText("First requirement")
+        req_page._add_button.click()
+
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify first requirement added
+        storage2 = ProjectStorage(project)
+        storage2.open()
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 1
+        assert requirements[0].id == "REQ-0001"
+
+        # Try to add duplicate
+        req_page._requirement_input.setPlainText("First requirement")
+        req_page._add_button.click()
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify duplicate was rejected (result panel shows DUPLICATE)
+        assert req_page._result_panel.isVisible()
+        assert "DUPLICATE" in req_page._result_panel._header_label.text()
+
+        # Verify no new requirement was added (ID not consumed)
+        storage3 = ProjectStorage(project)
+        storage3.open()
+        requirements = storage3.get_requirements()
+        assert len(requirements) == 1
+        assert requirements[0].id == "REQ-0001"
+
+        # Discard the duplicate result and add a different requirement
+        req_page._result_panel.discard_requested.emit()
+        qapp.processEvents()
+
+        # Add a different requirement
+        req_page._requirement_input.setPlainText("Second requirement")
+        req_page._add_button.click()
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify second requirement added with REQ-0002
+        storage4 = ProjectStorage(project)
+        storage4.open()
+        requirements = storage4.get_requirements()
+        assert len(requirements) == 2
+        assert requirements[1].id == "REQ-0002"
+        assert requirements[1].text == "Second requirement"
+
+        window.close()
+
+    def test_active_analysis_prevents_repeated_submission_and_closure(
+        self, qapp, isolated_settings, tmp_path, monkeypatch
+    ):
+        """Active analysis: repeated submission prevented, project/app closure prevented."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Test 1: Simulated active-state testing (no background worker)
+        # This tests the UI prevention logic directly
+        req_page._analysis_active = True
+        req_page._pending_text = "Slow requirement"
+        req_page._add_button.setEnabled(False)
+        req_page._requirement_input.setEnabled(False)
+        req_page._loading_indicator.start_animation()
+
+        # Verify spinner timer is active
+        assert req_page._loading_indicator._spinner._timer.isActive(), (
+            "Spinner timer should be active"
+        )
+
+        # Try to submit again - should be prevented (button click does nothing)
+        req_page._requirement_input.setPlainText("Another requirement")
+        req_page._add_button.click()
+        qapp.processEvents()
+
+        # The text can be changed in the input, but the submission is prevented
+        # (the analysis is still running with the original text)
+        # Verify the pending text is still the original one (submission prevented)
+        assert req_page._pending_text == "Slow requirement", (
+            "Pending text should not change during active analysis"
+        )
+
+        # Try to close project - should be prevented
+        window._on_close_project()
+        qapp.processEvents()
+        assert window._requirements_page is not None, "Project should still be open"
+
+        # Try to switch project - should be prevented
+        window._on_recent_project_selected(tmp_path / "TestProject")
+        qapp.processEvents()
+        assert window._requirements_page is not None, "Project should still be open"
+
+        # Try to close application - should be prevented
+        window.close()
+        qapp.processEvents()
+        assert window._requirements_page is not None, "Application should still be open"
+
+        # Clean up simulated state
+        req_page._analysis_active = False
+        req_page._loading_indicator.stop_animation()
+
+        window.close()
+
+        # Test 2: Actual background-worker testing - verify spinner appears
+        # Create a new window for the actual worker test
+        window2 = MainWindow()
+        window2._settings = isolated_settings
+        window2._load_recent_projects()
+        window2.show()
+
+        # Open the project
+        window2._on_recent_project_selected(project_dir)
+
+        req_page2 = window2._requirements_page
+        assert req_page2 is not None
+
+        # Mock QMessageBox.warning to prevent blocking modal dialogs
+        with patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Ok):
+            # Add requirement - this will start normal analysis
+            req_page2._requirement_input.setPlainText("Normal requirement")
+            req_page2._add_button.click()
+
+            # Wait a bit for analysis to start
+            import time as time_module
+
+            time_module.sleep(0.5)
+            qapp.processEvents()
+
+            # Verify spinner is active (analysis started)
+            assert req_page2._loading_indicator.isVisible(), "Loading indicator should be visible"
+            assert req_page2.is_analysis_active(), "Analysis should be active"
+            assert req_page2._loading_indicator._spinner._timer.isActive(), (
+                "Spinner timer should be active"
+            )
+
+            # Wait for analysis to complete
+            start = time_module.time()
+            while req_page2.is_analysis_active() and (time_module.time() - start) < 5.0:
+                qapp.processEvents()
+                time_module.sleep(0.01)
+
+            # Analysis should complete
+            assert not req_page2.is_analysis_active()
+
+        window2.close()
+
+    def test_worker_cleanup_followed_by_successful_submission(
+        self, qapp, isolated_settings, tmp_path
+    ):
+        """Worker completion and cleanup followed by another successful submission."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Add first requirement
+        req_page._requirement_input.setPlainText("First requirement")
+        req_page._add_button.click()
+
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify first requirement added
+        storage2 = ProjectStorage(project)
+        storage2.open()
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 1
+        assert requirements[0].id == "REQ-0001"
+
+        # Add second requirement after cleanup
+        req_page._requirement_input.setPlainText("Second requirement")
+        req_page._add_button.click()
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify second requirement added with REQ-0002
+        storage3 = ProjectStorage(project)
+        storage3.open()
+        requirements = storage3.get_requirements()
+        assert len(requirements) == 2
+        assert requirements[1].id == "REQ-0002"
+
+        window.close()
+
+    def test_duplicate_result_invalidation_on_input_change(self, qapp, isolated_settings, tmp_path):
+        """Duplicate result invalidation when the input changes."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Add first requirement
+        req_page._requirement_input.setPlainText("First requirement")
+        req_page._add_button.click()
+
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Try to add duplicate
+        req_page._requirement_input.setPlainText("First requirement")
+        req_page._add_button.click()
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify duplicate result shown
+        assert req_page._result_panel.isVisible()
+        assert "DUPLICATE" in req_page._result_panel._header_label.text()
+
+        # Now manually change the input text
+        req_page._requirement_input.setPlainText("Modified requirement")
+        qapp.processEvents()
+
+        # Verify duplicate result is hidden
+        assert not req_page._result_panel.isVisible()
+
+        window.close()
+
+    def test_literal_display_of_html_like_requirement_text(self, qapp, isolated_settings, tmp_path):
+        """Literal display of HTML-like requirement text."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Add requirement with HTML-like characters
+        html_text = 'The system shall validate <input> & "quotes"'
+        req_page._requirement_input.setPlainText(html_text)
+        req_page._add_button.click()
+
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify requirement was added and displayed literally
+        storage2 = ProjectStorage(project)
+        storage2.open()
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 1
+        assert requirements[0].text == html_text
+
+        # Verify list displays literal text (not interpreted as HTML)
+        list_text = req_page._requirements_list.item(0).text()
+        assert "<input>" in list_text
+        assert "&" in list_text
+        assert "quotes" in list_text
+
+        # Now try to add the same HTML-like requirement again - should show
+        # DUPLICATE with escaped text
+        req_page._requirement_input.setPlainText(html_text)
+        req_page._add_button.click()
+
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify duplicate result shown with escaped text
+        assert req_page._result_panel.isVisible()
+        assert "DUPLICATE" in req_page._result_panel._header_label.text()
+
+        # Verify the matching requirement text is HTML-escaped in the result panel
+        matches_text = req_page._result_panel._matches_label.text()
+        assert "&lt;input&gt;" in matches_text
+        assert "&amp;" in matches_text
+        assert "&quot;" in matches_text
+
+        window.close()

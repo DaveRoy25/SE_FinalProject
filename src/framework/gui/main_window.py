@@ -63,7 +63,12 @@ class MainWindow(QMainWindow):
 
         # Main content area with stacked widget for pages
         self._content_stack = QStackedWidget()
-        self._content_stack.setStyleSheet(f"background-color: {CONTENT_BACKGROUND};")
+        self._content_stack.setObjectName("contentStack")
+        self._content_stack.setStyleSheet(f"""
+            QStackedWidget#contentStack {{
+                background-color: {CONTENT_BACKGROUND};
+            }}
+        """)
         main_layout.addWidget(self._content_stack, 1)
 
         # Create welcome screen
@@ -166,6 +171,17 @@ class MainWindow(QMainWindow):
 
     def _on_recent_project_selected(self, project_path: Path) -> None:
         """Handle recent project selection."""
+        # Prevent switching during active analysis (including cleanup phase)
+        if self._requirements_page and self._requirements_page.is_analysis_active():
+            QMessageBox.warning(
+                self,
+                "Analysis in Progress",
+                "Cannot switch projects while requirement analysis is in progress.\n"
+                "Please wait for the analysis to complete.",
+                QMessageBox.StandardButton.Ok,
+            )
+            return
+
         if not project_path.exists():
             QMessageBox.warning(
                 self,
@@ -304,6 +320,17 @@ class MainWindow(QMainWindow):
 
     def _on_close_project(self) -> None:
         """Handle close project action."""
+        # Prevent closing during active analysis (including cleanup phase)
+        if self._requirements_page and self._requirements_page.is_analysis_active():
+            QMessageBox.warning(
+                self,
+                "Analysis in Progress",
+                "Cannot close project while requirement analysis is in progress.\n"
+                "Please wait for the analysis to complete.",
+                QMessageBox.StandardButton.Ok,
+            )
+            return
+
         reply = QMessageBox.question(
             self,
             "Close Project",
@@ -336,6 +363,21 @@ class MainWindow(QMainWindow):
             self._content_stack.setCurrentWidget(self._requirements_page)
             if self._sidebar:
                 self._sidebar.set_requirements_selected(True)
+
+    def closeEvent(self, event) -> None:
+        """Handle application close - ensure safe shutdown during analysis."""
+        if self._requirements_page and self._requirements_page.is_analysis_active():
+            # Prevent closing during active analysis (including cleanup phase)
+            QMessageBox.warning(
+                self,
+                "Analysis in Progress",
+                "Cannot close application while requirement analysis is in progress.\n"
+                "Please wait for the analysis to complete.",
+                QMessageBox.StandardButton.Ok,
+            )
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 def run_application() -> int:

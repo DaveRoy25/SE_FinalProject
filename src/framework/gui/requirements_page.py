@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -16,6 +16,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from framework.consistency import (
+    AnalysisResult,
+)
+from framework.gui.analysis_widgets import LoadingIndicator, ResultPanel
+from framework.gui.analysis_worker import AnalysisWorker
 from framework.gui.styles import (
     CONTENT_PANEL_STYLE,
     LIST_WIDGET_STYLE,
@@ -37,6 +42,10 @@ class RequirementsPage(QWidget):
     def __init__(self, manager: RequirementManager) -> None:
         super().__init__()
         self._manager = manager
+        self._analysis_thread: QThread | None = None
+        self._analysis_worker: AnalysisWorker | None = None
+        self._pending_text: str = ""
+        self._analysis_active: bool = False
         self._setup_ui()
         self._connect_signals()
         self._refresh_requirements_list()
@@ -81,6 +90,16 @@ class RequirementsPage(QWidget):
         input_layout.addLayout(button_layout)
 
         layout.addWidget(input_panel)
+
+        # Loading indicator
+        self._loading_indicator = LoadingIndicator()
+        layout.addWidget(self._loading_indicator)
+
+        # Result panel
+        self._result_panel = ResultPanel()
+        self._result_panel.edit_requested.connect(self._on_edit_requested)
+        self._result_panel.discard_requested.connect(self._on_discard_requested)
+        layout.addWidget(self._result_panel)
 
         # Requirements list panel
         list_panel = QFrame()
@@ -127,7 +146,12 @@ class RequirementsPage(QWidget):
         self._requirement_input.textChanged.connect(self._on_text_changed)
 
     def _on_text_changed(self) -> None:
-        """Update status when text changes."""
+        """Update status when text changes (only when not analyzing)."""
+        if self._analysis_active:
+            return
+        # Invalidate stale duplicate results when user manually changes text
+        if self._result_panel.isVisible():
+            self._result_panel.hide()
         text = self._requirement_input.toPlainText().strip()
         if text:
             self._status_label.setText(f"Ready to add requirement ({len(text)} characters)")
@@ -135,7 +159,7 @@ class RequirementsPage(QWidget):
             self._status_label.setText("Ready")
 
     def _on_add_requirement(self) -> None:
-        """Handle Add Requirement button click."""
+        """Handle Add Requirement button click - start analysis."""
         text = self._requirement_input.toPlainText().strip()
 
         if not text:
@@ -147,52 +171,140 @@ class RequirementsPage(QWidget):
             )
             return
 
-        # Step 1: Save the requirement
+        # Prevent overlapping submissions
+        if self._analysis_active:
+            return
+
+        # Capture the submitted text and existing requirements for analysis
+        self._pending_text = text
+        try:
+            existing_reqs = [(req.id, req.text) for req in self._manager.get_requirements()]
+        except (DatabaseError, ProjectStorageError) as e:
+            self._result_panel.show_error(f"Could not retrieve existing requirements:\n{e}")
+            self._status_label.setText("Failed to retrieve requirements")
+            return
+
+        # Disable input controls during analysis
+        self._set_analysis_state(True)
+
+        # Start analysis in background thread
+        # Ensure any previous thread/worker references are cleared before creating new ones
+        self._analysis_thread = QThread()
+        self._analysis_worker = AnalysisWorker(text, existing_reqs)
+        self._analysis_worker.moveToThread(self._analysis_thread)
+
+        # Connect thread finished to worker deleteLater BEFORE starting thread
+        self._analysis_thread.finished.connect(self._analysis_worker.deleteLater)
+        self._analysis_thread.started.connect(self._analysis_worker.run)
+        self._analysis_worker.finished.connect(self._on_analysis_finished)
+        self._analysis_worker.error.connect(self._on_analysis_error)
+        self._analysis_worker.finished.connect(self._analysis_thread.quit)
+        self._analysis_worker.error.connect(self._analysis_thread.quit)
+        self._analysis_thread.finished.connect(self._cleanup_analysis_thread)
+
+        self._analysis_thread.start()
+
+    def _set_analysis_state(self, analyzing: bool) -> None:
+        """Update UI state for analysis in progress."""
+        self._analysis_active = analyzing
+        self._add_button.setEnabled(not analyzing)
+        self._requirement_input.setEnabled(not analyzing)
+        if analyzing:
+            self._loading_indicator.start_animation()
+        else:
+            self._loading_indicator.stop_animation()
+        self._result_panel.setVisible(False)
+
+        if analyzing:
+            self._status_label.setText("Analyzing requirement...")
+        else:
+            self._status_label.setText("Ready")
+
+    def _on_analysis_finished(self, result: AnalysisResult) -> None:
+        """Handle analysis completion."""
+        # Keep analysis_active True until cleanup is complete
+        # Process result while still in analysis state
+        if result.is_duplicate:
+            # DUPLICATE - don't save, show result with edit/discard actions
+            self._result_panel.show_duplicate_result(result)
+            self._status_label.setText("Duplicate requirement detected")
+        else:
+            # NO_EXACT_DUPLICATE - save the requirement
+            self._save_and_refresh(result)
+
+    def _on_analysis_error(self, error_message: str) -> None:
+        """Handle analysis error."""
+        # Keep analysis_active True until cleanup is complete
+        self._result_panel.show_error(f"Analysis failed: {error_message}")
+        self._status_label.setText("Analysis failed")
+
+    def _cleanup_analysis_thread(self) -> None:
+        """Clean up thread after analysis."""
+        # Worker is deleted via thread.finished -> worker.deleteLater connection
+        if self._analysis_worker:
+            self._analysis_worker = None
+        # Clean up thread
+        if self._analysis_thread:
+            self._analysis_thread.deleteLater()
+            self._analysis_thread = None
+        # Now analysis is fully complete - update state
+        self._analysis_active = False
+        self._add_button.setEnabled(True)
+        self._requirement_input.setEnabled(True)
+        self._loading_indicator.stop_animation()
+        self._status_label.setText("Ready")
+
+    def _save_and_refresh(self, result: AnalysisResult) -> None:
+        """Save the requirement and refresh the display."""
         requirement = None
         try:
-            requirement = self._manager.add_requirement(text)
+            requirement = self._manager.add_requirement(self._pending_text)
         except ValueError as e:
             # Validation error - keep input, show error
-            QMessageBox.warning(
-                self,
-                "Invalid Input",
-                str(e),
-                QMessageBox.StandardButton.Ok,
-            )
+            self._result_panel.show_error(str(e))
+            self._status_label.setText("Invalid requirement")
             return
         except (DatabaseError, ProjectStorageError) as e:
             # Storage error - preserve input, show meaningful error
-            QMessageBox.critical(
-                self,
-                "Failed to Save Requirement",
-                f"Could not save requirement to database:\n{e}\n\n"
-                "Your input has been preserved. Please try again.",
-                QMessageBox.StandardButton.Ok,
-            )
+            self._result_panel.show_error(f"Could not save requirement to database:\n{e}")
+            self._status_label.setText("Failed to save requirement")
             return
 
-        # Step 2: Clear input only after successful save
+        # Clear input only after successful save
         self._requirement_input.clear()
+        self._pending_text = ""
 
-        # Step 3: Refresh the display
+        # Refresh the display
         try:
             self._refresh_requirements_list()
         except Exception as e:
             # Refresh failed but requirement was saved
-            QMessageBox.warning(
-                self,
-                "Display Refresh Failed",
+            self._result_panel.show_warning(
                 f"Requirement {requirement.id} was saved successfully, "
                 f"but the display could not be refreshed:\n{e}\n\n"
-                "The requirement will appear after restarting the application.",
-                QMessageBox.StandardButton.Ok,
+                "The requirement will appear after restarting the application."
             )
             self._status_label.setText(f"Saved {requirement.id} (display refresh failed)")
             return
 
-        # Success
+        # Success - show result
+        self._result_panel.show_no_exact_duplicate_result(result)
         self._status_label.setText(f"Added requirement {requirement.id}")
         self.requirement_added.emit(requirement.id)
+
+    def _on_edit_requested(self) -> None:
+        """Handle Edit Requirement action - restore text for editing."""
+        self._requirement_input.setPlainText(self._pending_text)
+        self._requirement_input.setFocus()
+        self._result_panel.setVisible(False)
+        self._status_label.setText(f"Editing requirement ({len(self._pending_text)} characters)")
+
+    def _on_discard_requested(self) -> None:
+        """Handle Discard action - clear pending submission."""
+        self._pending_text = ""
+        self._requirement_input.clear()
+        self._result_panel.setVisible(False)
+        self._status_label.setText("Ready")
 
     def _refresh_requirements_list(self) -> None:
         """Refresh the requirements list display."""
@@ -213,3 +325,14 @@ class RequirementsPage(QWidget):
             self._status_label.setText("No requirements yet")
         else:
             self._status_label.setText(f"{count} requirement{'s' if count != 1 else ''} in list")
+
+    def closeEvent(self, event) -> None:
+        """Handle widget close - ensure thread cleanup."""
+        if self._analysis_thread is not None and self._analysis_thread.isRunning():
+            self._analysis_thread.quit()
+            self._analysis_thread.wait(1000)
+        super().closeEvent(event)
+
+    def is_analysis_active(self) -> bool:
+        """Return True if analysis is currently running."""
+        return self._analysis_active

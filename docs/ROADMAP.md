@@ -1,6 +1,12 @@
 # Implementation roadmap
 
-**Current milestone: M2.2 — Project management and persistent requirement storage (implemented, verified and approved).** Status: M0, M1.1, M2.1 and M2.2 have been implemented, verified and approved. The desktop application includes a reusable main window, sidebar navigation, a dedicated Requirements page, a Welcome screen for project management, and persistent SQLite-based requirement storage per project. The next milestone is M2.3 — Syntactic comparison and duplicate detection, pending explicit authorization. Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
+**Current milestone: M2.4 — Local AI and Optimized Semantic Analysis (pending explicit implementation authorization).**
+
+M0, M1.1, M2.1, M2.2 and M2.3 have been implemented, verified and approved. The desktop application includes persistent SQLite-based project management, a deterministic Requirement Consistency Agent with exact duplicate detection, asynchronous analysis, an animated loading indicator and interactive result presentation.
+
+M2.4 will begin with preliminary experiments involving local embedding and NLI models before integration into the main application. Refer to `docs/REQUIREMENT_CONSISTENCY_AGENT.md` for the technical design.
+
+Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
 
 ## M0 — Project foundation
 
@@ -362,6 +368,138 @@ At the end of this milestone, a user should be able to:
 - [x] pip check passing
 - [x] Human review and milestone approval
 
+## M2.3 — Deterministic Requirement Consistency Analysis and GUI Foundation
+
+**Status: implemented, verified and approved.**
+
+### Scope implemented
+
+**Requirement Consistency Agent** (`src/framework/consistency.py`):
+- Conservative normalization for exact duplicate comparison:
+  - Normalize CRLF and CR line endings to LF
+  - Trim leading and trailing whitespace
+  - Preserve capitalization, punctuation, numerical values, operators, negation, and internal whitespace
+- Exact duplicate detection via deterministic normalized string comparison
+- Structured analysis result types:
+  - `AnalysisResultType.DUPLICATE` — exact duplicate found
+  - `AnalysisResultType.NO_EXACT_DUPLICATE` — no exact duplicate (semantic analysis not yet enabled)
+- `AnalysisResult` dataclass with result type, analysis scope, matching requirements, and explanation
+- `MatchingRequirement` dataclass with requirement ID and original text
+- No ML dependencies, embeddings, or semantic analysis at this stage
+
+**GUI Integration** (modularized):
+- `src/framework/gui/analysis_worker.py` — `AnalysisWorker` for background analysis
+- `src/framework/gui/analysis_widgets.py` — `ResultPanel` and `LoadingIndicator` widgets
+- `src/framework/gui/requirements_page.py` — Coordinates submission workflow and requirements list
+- Asynchronous analysis workflow using Qt QThread and worker pattern
+- Genuine animated circular indeterminate loading indicator with "Analyzing requirement..." text
+- Result panel with color-coded feedback:
+  - Yellow/amber DUPLICATE heading with matching requirement IDs and text
+  - Green "Requirement Added" confirmation for NO_EXACT_DUPLICATE
+  - Red error display for analysis/persistence failures
+  - Amber warning for successful save with failed display refresh
+- Edit and Discard actions for duplicate results:
+  - Edit restores submitted text to input for modification and re-analysis
+  - Discard clears pending submission without modifying stored requirements
+- Prevention of overlapping submissions during active analysis
+- Safe thread lifecycle management with cleanup on widget close and application shutdown
+- Project closure/switching prevented during active analysis
+- All Qt widget updates on GUI thread via signals
+- HTML escaping for user-provided requirement text in rich-text labels
+
+**Tests**:
+- `tests/test_consistency.py` — 26 focused tests covering:
+  - Normalization (CRLF/CR/LF, whitespace trimming, preservation of case/punctuation/numbers/negation/operators)
+  - Exact duplicate detection (identical text, whitespace differences, line ending differences, case sensitivity, negation, wording differences, multiple matches, empty repository)
+  - Analysis result structure (DUPLICATE and NO_EXACT_DUPLICATE)
+  - Project isolation
+  - Successful persistence after no-match
+- `tests/test_gui_integration.py` — Updated integration tests for async workflow:
+  - Failed persistence preserves input with inline error feedback
+  - Successful save with failed refresh shows warning (not "Analysis Failed")
+  - Project closure/switching prevented during analysis
+  - Application shutdown prevented during analysis
+
+### Acceptance criteria
+
+- [x] Conservative normalization implemented per specification
+- [x] Exact duplicate detection with deterministic comparison
+- [x] DUPLICATE result shows matching requirement IDs and original text
+- [x] NO_EXACT_DUPLICATE result confirms addition with semantic-check disclaimer
+- [x] Duplicate rejection does not consume requirement ID
+- [x] Successful persistence after NO_EXACT_DUPLICATE
+- [x] Asynchronous analysis with genuine animated loading indicator
+- [x] Edit action preserves and focuses submitted text for re-analysis
+- [x] Discard action clears pending submission
+- [x] Overlapping submissions prevented during analysis
+- [x] Analysis failures reported without losing input
+- [x] Database retrieval failures handled gracefully
+- [x] Successful save with failed refresh shows appropriate warning (not "Analysis Failed")
+- [x] Requirement text displayed literally (HTML-escaped)
+- [x] Project closure/switching prevented during active analysis
+- [x] Safe application shutdown during analysis
+- [x] All new tests pass (26 consistency + updated integration tests)
+- [x] All existing tests pass (205 total)
+- [x] Ruff linting and formatting checks pass
+- [x] pip check passes
+
+### M2.3 verification results (Python 3.12.10)
+
+- **Editable install**: Success — package installed with PySide6-Essentials 6.12.0, Pydantic 2.14.4 and dev dependencies
+- **Pytest**: 205 tests passed, 0 failed
+- **Ruff linting**: All checks passed
+- **Ruff formatting**: All files formatted
+- **pip check**: No broken requirements
+- **Application startup**: Entry point module loads successfully; GUI launches with welcome screen
+
+#### Test coverage summary for new functionality
+
+| Area | Tests |
+|------|-------|
+| Normalization | 10 tests (line endings, whitespace, case, punctuation, numbers, negation, operators, type rejection) |
+| Exact Duplicate Detection | 9 tests (identical, whitespace, line endings, case, negation, wording, multiple matches, empty repo, no match) |
+| Analysis Result Structure | 4 tests (DUPLICATE, NO_EXACT_DUPLICATE, empty repo, type rejection) |
+| Project Isolation | 1 test |
+| Successful Persistence | 1 test |
+| GUI Integration (updated) | 5 tests (failed persistence, failed refresh, duplicate rejection ID, active analysis prevention, HTML duplicate escaping) |
+| **Total new/updated tests** | **31 tests passed** |
+| **All tests (including existing)** | **205 passed, 0 failed** |
+
+#### Files created
+
+- `src/framework/consistency.py` — Requirement Consistency Agent analysis module
+- `src/framework/gui/analysis_worker.py` — AnalysisWorker for background analysis
+- `src/framework/gui/analysis_widgets.py` — ResultPanel and LoadingIndicator widgets
+- `tests/test_consistency.py` — Unit tests for consistency analysis
+
+#### Files modified
+
+- `src/framework/gui/requirements_page.py` — Modularized, coordinates workflow with new components
+- `src/framework/gui/main_window.py` — Prevents project closure/switching and app shutdown during analysis
+- `src/framework/gui/styles.py` — Scoped CONTENT_PANEL_STYLE to panel widgets (fixes label borders)
+- `tests/test_gui_integration.py` — Fixed and strengthened integration tests (5 new regression tests)
+- `tests/test_consistency.py` — Removed empty test_duplicate_does_not_consume_id
+- `docs/ROADMAP.md` — Updated M2.3 details
+- `docs/DECISIONS.md` — Updated with M2.3 decisions
+
+### M2.3 status
+
+- [x] Requirement Consistency Agent analysis module
+- [x] Conservative normalization and exact duplicate detection
+- [x] Structured analysis result types
+- [x] GUI integration with async workflow (modularized)
+- [x] Genuine animated loading indicator
+- [x] Result presentation with proper failure type distinction
+- [x] Edit and Discard actions for duplicates
+- [x] Overlapping submission prevention
+- [x] Thread lifecycle management (widget close, app shutdown, project switching)
+- [x] HTML escaping for user-provided text
+- [x] Focused test suite (26 consistency + 5 new integration tests)
+- [x] All 205 tests passing
+- [x] Ruff linting and formatting checks passing
+- [x] pip check passing
+- [x] Human review and milestone approval
+
 ## Revised milestone order
 
 The project developers have decided to change the development order from horizontal infrastructure-first development to incremental, feature-oriented development following the actual data flow of the application.
@@ -381,14 +519,25 @@ The project developers have decided to change the development order from horizon
 
 Divided into the following steps:
 
-- M2.1 — Initial desktop GUI and requirement input
-- M2.2 — Persistent requirement repository
-- M2.3 — Syntactic comparison and duplicate detection
-- M2.4 — Semantic similarity and contradiction detection
-- M2.5 — Conflict resolution workflow
-- M2.6 — Accuracy evaluation and investigation of specialized model fine-tuning
+- M2.1 — Initial desktop GUI and requirement input (completed)
+- M2.2 — Persistent requirement repository and project management (completed)
+- M2.3 — Deterministic Requirement Consistency Analysis and GUI Foundation (completed)
+- M2.4 — Local AI and Optimized Semantic Analysis
+- M2.5 — Complete Requirement Resolution Workflow
+- M2.6 — Academic Evaluation and Optimization
 
-Research and model training may take place alongside implementation of the relevant components.
+#### Proposed M2.4 development stages
+
+- M2.4.1 — Preliminary experiments with local embedding and NLI models.
+- M2.4.2 — Matrix-based semantic similarity, persistent embeddings and candidate selection.
+- M2.4.3 — Bidirectional NLI analysis and deterministic decision engine.
+- M2.4.4 — Integration of semantic analysis into the existing asynchronous application workflow.
+
+Model selection, candidate selection policies and classification thresholds will be determined through experiments.
+
+Research and model fine-tuning may take place alongside implementation when justified by evaluation results.
+
+Refer to `docs/REQUIREMENT_CONSISTENCY_AGENT.md` for mathematical foundations, architectural decisions and evaluation methodology.
 
 ### M3 — Test Understanding Agent
 
@@ -406,7 +555,7 @@ Research and model training may take place alongside implementation of the relev
 
 ## Deferred research and product decisions
 
-Before M2.4/M2.6, investigate suitable requirement datasets and pretrained NLI/embedding models, compare baseline approaches, assess compute and licensing, and decide with the user/advisors whether fine-tuning is warranted. If authorized, train and evaluate a specialized model with separate held-out data and integrate its inference behind a stable interface. No training requirement is assumed at M0. The exact algorithms, packaging format and offline policy are deferred. **PySide6-Essentials is the selected GUI toolkit. GUI development occurs alongside functional development.**
+Before M2.4/M2.6, investigate suitable requirement datasets and pretrained NLI/embedding models, compare baseline approaches, assess compute and licensing, and decide with the user/advisors whether fine-tuning is warranted. If authorized, train and evaluate a specialized model with separate held-out data and integrate its inference behind a stable interface. No training requirement is assumed at M0.The Requirement Consistency Agent is designed to support local, offline inference after initial model acquisition. Exact model selection, algorithm parameters, model distribution and application packaging remain subject to experimental evaluation and approval. The offline policy for other AI-assisted framework components remains deferred. **PySide6-Essentials is the selected GUI toolkit. GUI development occurs alongside functional development.**
 
 ## First vertical slice (future target)
 
@@ -418,8 +567,10 @@ Inspect relevant documentation → implement only authorized scope → run tests
 
 ## Remaining non-blocking testing improvements
 
-The following testing improvements are identified but do not block M2.2 approval:
+The following non-blocking testing improvements are deferred to future milestones:
 
 - **Isolate QSettings before MainWindow construction**: Current tests patch QSettings after MainWindow instantiation. Future tests should use a fixture that provides isolated QSettings before MainWindow construction to ensure complete isolation from developer settings.
 
 - **Strengthen MainWindow-level existing database protection regression test**: The current test `test_create_existing_project_preserves_database` verifies byte-for-byte database preservation when attempting to create an existing project via CreateProjectDialog. This could be strengthened by also testing the MainWindow's `_on_project_created` error handling path directly, and by testing edge cases such as concurrent access attempts.
+
+- **Improve asynchronous analysis regression testing**: Replace timing-dependent waits with controlled worker synchronization and ensure modal dialogs are mocked throughout the relevant tests. Revisit this during M2.4 when integrating longer-running model inference.
