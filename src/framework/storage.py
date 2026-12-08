@@ -6,11 +6,16 @@ and requirement persistence using Python's built-in sqlite3 module.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 
+import numpy as np
+
+from framework.embedding import get_embedding_dimension
 from framework.models.project import Project
 from framework.models.requirements import Requirement
 
@@ -46,7 +51,7 @@ class ProjectStorage:
     This class handles all database operations for requirements and project metadata.
     """
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, project: Project) -> None:
         """Initialize storage for a project.
@@ -145,11 +150,22 @@ class ProjectStorage:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE requirement_embeddings (
+                requirement_id TEXT PRIMARY KEY,
+                model_name TEXT NOT NULL,
+                model_revision TEXT NOT NULL,
+                text_hash TEXT NOT NULL,
+                dimension INTEGER NOT NULL,
+                embedding_blob BLOB NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (requirement_id) REFERENCES requirements (id) ON DELETE CASCADE
+            );
+
             INSERT INTO schema_info (version) VALUES ({self.SCHEMA_VERSION});
         """)
 
     def _validate_schema(self, conn: sqlite3.Connection) -> None:
-        """Validate that the database has the expected schema."""
+        """Validate that the database has the expected schema, migrating if needed."""
         # Validate schema_info table columns first (before querying)
         cursor = conn.execute("PRAGMA table_info(schema_info)")
         schema_columns = {row["name"] for row in cursor.fetchall()}
@@ -158,16 +174,28 @@ class ProjectStorage:
 
         cursor = conn.execute("SELECT version FROM schema_info")
         row = cursor.fetchone()
-        if not row or row["version"] != self.SCHEMA_VERSION:
-            raise ProjectNotFoundError("Invalid or unsupported database schema version")
+        if not row:
+            raise ProjectNotFoundError("schema_info table is empty")
+
+        current_version = row["version"]
+        if current_version > self.SCHEMA_VERSION:
+            raise ProjectNotFoundError(
+                f"Database schema version {current_version} is newer than "
+                f"supported version {self.SCHEMA_VERSION}"
+            )
+
+        # Migrate if needed
+        if current_version < self.SCHEMA_VERSION:
+            self._migrate_schema(conn, current_version)
 
         # Verify required tables exist
         cursor = conn.execute(
             "SELECT name FROM sqlite_master "
-            "WHERE type='table' AND name IN ('project_metadata', 'requirements')"
+            "WHERE type='table' AND name IN "
+            "('project_metadata', 'requirements', 'requirement_embeddings')"
         )
         tables = {row["name"] for row in cursor.fetchall()}
-        required_tables = {"project_metadata", "requirements"}
+        required_tables = {"project_metadata", "requirements", "requirement_embeddings"}
         if not required_tables.issubset(tables):
             raise ProjectNotFoundError("Database missing required tables")
 
@@ -184,6 +212,105 @@ class ProjectStorage:
         required_req_columns = {"id", "text", "created_at"}
         if not required_req_columns.issubset(req_columns):
             raise ProjectNotFoundError("requirements table missing required columns")
+
+        # Validate requirement_embeddings table columns
+        cursor = conn.execute("PRAGMA table_info(requirement_embeddings)")
+        emb_columns = {row["name"] for row in cursor.fetchall()}
+        required_emb_columns = {
+            "requirement_id",
+            "model_name",
+            "model_revision",
+            "text_hash",
+            "dimension",
+            "embedding_blob",
+            "created_at",
+        }
+        if not required_emb_columns.issubset(emb_columns):
+            raise ProjectNotFoundError("requirement_embeddings table missing required columns")
+
+    def _validate_v1_schema(self, conn: sqlite3.Connection) -> None:
+        """Validate that the database has a valid v1 schema before migration.
+
+        Args:
+            conn: Database connection.
+
+        Raises:
+            DatabaseError: If schema is not valid v1.
+        """
+        # Verify required v1 tables exist
+        cursor = conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='table' AND name IN ('project_metadata', 'requirements')"
+        )
+        tables = {row["name"] for row in cursor.fetchall()}
+        required_tables = {"project_metadata", "requirements"}
+        if not required_tables.issubset(tables):
+            raise DatabaseError("Database missing required v1 tables")
+
+        # Validate project_metadata table columns
+        cursor = conn.execute("PRAGMA table_info(project_metadata)")
+        metadata_columns = {row["name"] for row in cursor.fetchall()}
+        required_metadata_columns = {"key", "value"}
+        if not required_metadata_columns.issubset(metadata_columns):
+            raise DatabaseError("project_metadata table missing required columns")
+
+        # Validate requirements table columns
+        cursor = conn.execute("PRAGMA table_info(requirements)")
+        req_columns = {row["name"] for row in cursor.fetchall()}
+        required_req_columns = {"id", "text", "created_at"}
+        if not required_req_columns.issubset(req_columns):
+            raise DatabaseError("requirements table missing required columns")
+
+        # Verify schema_info has version 1
+        cursor = conn.execute("SELECT version FROM schema_info")
+        row = cursor.fetchone()
+        if not row or row["version"] != 1:
+            raise DatabaseError("schema_info does not have version 1")
+
+    def _migrate_schema(self, conn: sqlite3.Connection, from_version: int) -> None:
+        """Migrate database schema from an older version.
+
+        Uses explicit transaction to ensure atomicity (no implicit commit from executescript).
+
+        Args:
+            conn: Database connection.
+            from_version: The current schema version to migrate from.
+
+        Raises:
+            DatabaseError: If migration fails.
+        """
+        if from_version == 1 and self.SCHEMA_VERSION == 2:
+            # Migration from v1 to v2: add requirement_embeddings table
+            # Validate v1 schema first
+            self._validate_v1_schema(conn)
+
+            # Use explicit transaction for atomicity
+            try:
+                conn.execute("BEGIN IMMEDIATE TRANSACTION")
+                conn.execute("""
+                    CREATE TABLE requirement_embeddings (
+                        requirement_id TEXT PRIMARY KEY,
+                        model_name TEXT NOT NULL,
+                        model_revision TEXT NOT NULL,
+                        text_hash TEXT NOT NULL,
+                        dimension INTEGER NOT NULL,
+                        embedding_blob BLOB NOT NULL,
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY (requirement_id) REFERENCES requirements (id) ON DELETE CASCADE
+                    )
+                """)
+                conn.execute("UPDATE schema_info SET version = 2")
+                conn.execute("COMMIT")
+            except sqlite3.Error as e:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise DatabaseError(f"Failed to migrate schema from v1 to v2: {e}") from e
+        else:
+            raise DatabaseError(
+                f"Unsupported schema migration from version {from_version} to {self.SCHEMA_VERSION}"
+            )
 
     def _save_project_metadata(self, conn: sqlite3.Connection) -> None:
         """Save project metadata to the database."""
@@ -390,6 +517,329 @@ class ProjectStorage:
                 return cursor.fetchone() is not None
         except sqlite3.Error as e:
             raise DatabaseError(f"Failed to check requirement existence: {e}") from e
+
+    def _compute_text_hash(self, text: str) -> str:
+        """Compute SHA-256 hash of requirement text for change detection.
+
+        Args:
+            text: The requirement text.
+
+        Returns:
+            Hex-encoded SHA-256 hash.
+        """
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def _validate_embedding(self, embedding: np.ndarray) -> None:
+        """Validate an embedding array against the configured model dimension.
+
+        Args:
+            embedding: The embedding to validate.
+
+        Raises:
+            DatabaseError: If embedding is invalid.
+        """
+        expected_dim = get_embedding_dimension()
+
+        if not isinstance(embedding, np.ndarray):
+            raise DatabaseError(f"Expected numpy array, got {type(embedding).__name__}")
+
+        if embedding.ndim != 1:
+            raise DatabaseError(f"Expected 1D embedding, got {embedding.ndim}D array")
+
+        if embedding.shape[0] != expected_dim:
+            raise DatabaseError(
+                f"Expected embedding dimension {expected_dim}, got {embedding.shape[0]}"
+            )
+
+        if embedding.dtype != np.float32:
+            raise DatabaseError(f"Expected float32 embedding, got {embedding.dtype}")
+
+        if not np.isfinite(embedding).all():
+            raise DatabaseError("Embedding contains non-finite values (NaN or Inf)")
+
+        norm = np.linalg.norm(embedding)
+        if norm == 0:
+            raise DatabaseError("Embedding has zero norm")
+
+        if not np.isclose(norm, 1.0, rtol=1e-5):
+            raise DatabaseError("Embedding is not unit length")
+
+    def _deserialize_embedding(
+        self, embedding_bytes: bytes, stored_dimension: int, requirement_id: str
+    ) -> np.ndarray:
+        """Deserialize and validate an embedding from BLOB.
+
+        Args:
+            embedding_bytes: The serialized embedding bytes.
+            stored_dimension: The dimension stored in the database.
+            requirement_id: The requirement ID (for error messages).
+
+        Returns:
+            Validated embedding array.
+
+        Raises:
+            DatabaseError: If BLOB is corrupted, dimension mismatch, or embedding is invalid.
+        """
+        expected_dim = get_embedding_dimension()
+        expected_byte_length = expected_dim * 4  # float32 = 4 bytes
+
+        # Reject non-BLOB values (None, text, etc.)
+        if not isinstance(embedding_bytes, (bytes, bytearray, memoryview)):
+            raise DatabaseError(
+                f"Corrupted embedding for {requirement_id}: "
+                f"expected BLOB, got {type(embedding_bytes).__name__}"
+            )
+
+        # Validate stored dimension matches configured model dimension
+        if stored_dimension != expected_dim:
+            raise DatabaseError(
+                f"Corrupted embedding for {requirement_id}: "
+                f"stored dimension {stored_dimension} does not match "
+                f"configured model dimension {expected_dim}"
+            )
+
+        if len(embedding_bytes) != expected_byte_length:
+            raise DatabaseError(
+                f"Corrupted embedding for {requirement_id}: "
+                f"expected {expected_byte_length} bytes, got {len(embedding_bytes)}"
+            )
+
+        embedding = np.frombuffer(embedding_bytes, dtype=np.float32)
+        self._validate_embedding(embedding)
+        return embedding
+
+    def save_embedding(
+        self,
+        requirement_id: str,
+        model_name: str,
+        model_revision: str,
+        embedding: np.ndarray,
+    ) -> None:
+        """Save or update an embedding for a requirement.
+
+        Args:
+            requirement_id: The requirement identifier.
+            model_name: Name of the embedding model
+            (e.g., "sentence-transformers/all-MiniLM-L6-v2").
+            model_revision: Exact model revision/commit hash.
+            embedding: Normalized float32 embedding vector.
+
+        Raises:
+            DatabaseError: If requirement doesn't exist, embedding is invalid, or save fails.
+        """
+        # Validate requirement exists
+        if not self.requirement_exists(requirement_id):
+            raise DatabaseError(f"Requirement {requirement_id} does not exist")
+
+        # Get requirement text for hash
+        req = self.get_requirement_by_id(requirement_id)
+        if req is None:
+            raise DatabaseError(f"Requirement {requirement_id} not found")
+        text_hash = self._compute_text_hash(req.text)
+
+        # Validate embedding
+        self._validate_embedding(embedding)
+
+        # Serialize embedding to bytes
+        embedding_bytes = embedding.tobytes()
+
+        try:
+            with self._get_connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO requirement_embeddings
+                    (requirement_id, model_name, model_revision, text_hash,
+                     dimension, embedding_blob, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(requirement_id) DO UPDATE SET
+                        model_name = excluded.model_name,
+                        model_revision = excluded.model_revision,
+                        text_hash = excluded.text_hash,
+                        dimension = excluded.dimension,
+                        embedding_blob = excluded.embedding_blob,
+                        created_at = excluded.created_at
+                    """,
+                    (
+                        requirement_id,
+                        model_name,
+                        model_revision,
+                        text_hash,
+                        get_embedding_dimension(),
+                        embedding_bytes,
+                        datetime.now().isoformat(),
+                    ),
+                )
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Failed to save embedding: {e}") from e
+
+    def get_embedding(self, requirement_id: str) -> tuple[np.ndarray, str, str, str] | None:
+        """Get the embedding for a requirement.
+
+        Args:
+            requirement_id: The requirement identifier.
+
+        Returns:
+            Tuple of (embedding, model_name, model_revision, text_hash) if found, None otherwise.
+
+        Raises:
+            DatabaseError: If query fails or embedding is corrupted.
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.execute(
+                    """
+                    SELECT embedding_blob, model_name, model_revision, text_hash, dimension
+                    FROM requirement_embeddings
+                    WHERE requirement_id = ?
+                    """,
+                    (requirement_id,),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    return None
+
+                embedding_bytes = row["embedding_blob"]
+                model_name = row["model_name"]
+                model_revision = row["model_revision"]
+                text_hash = row["text_hash"]
+                stored_dimension = row["dimension"]
+
+                # Deserialize and validate embedding
+                embedding = self._deserialize_embedding(
+                    embedding_bytes, stored_dimension, requirement_id
+                )
+
+                return embedding, model_name, model_revision, text_hash
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Failed to get embedding: {e}") from e
+
+    def delete_embedding(self, requirement_id: str) -> bool:
+        """Delete the embedding for a requirement.
+
+        Args:
+            requirement_id: The requirement identifier.
+
+        Returns:
+            True if an embedding was deleted, False if none existed.
+
+        Raises:
+            DatabaseError: If deletion fails.
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.execute(
+                    "DELETE FROM requirement_embeddings WHERE requirement_id = ?",
+                    (requirement_id,),
+                )
+                return cursor.rowcount > 0
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Failed to delete embedding: {e}") from e
+
+    def get_all_embeddings(self) -> list[tuple[str, np.ndarray, str, str, str]]:
+        """Get all embeddings in the project.
+
+        Returns:
+            List of tuples (requirement_id, embedding, model_name, model_revision, text_hash).
+
+        Raises:
+            DatabaseError: If query fails or any embedding is corrupted.
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.execute(
+                    """
+                    SELECT requirement_id, embedding_blob, model_name,
+                           model_revision, text_hash, dimension
+                    FROM requirement_embeddings
+                    ORDER BY requirement_id
+                    """
+                )
+                results = []
+                for row in cursor.fetchall():
+                    requirement_id = row["requirement_id"]
+                    embedding_bytes = row["embedding_blob"]
+                    model_name = row["model_name"]
+                    model_revision = row["model_revision"]
+                    text_hash = row["text_hash"]
+                    stored_dimension = row["dimension"]
+
+                    embedding = self._deserialize_embedding(
+                        embedding_bytes, stored_dimension, requirement_id
+                    )
+
+                    results.append(
+                        (requirement_id, embedding, model_name, model_revision, text_hash)
+                    )
+                return results
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Failed to get all embeddings: {e}") from e
+
+    def get_embeddings_for_model(
+        self, model_name: str, model_revision: str
+    ) -> list[tuple[str, np.ndarray, str]]:
+        """Get all embeddings for a specific model and revision.
+
+        Args:
+            model_name: The model name.
+            model_revision: The model revision.
+
+        Returns:
+            List of tuples (requirement_id, embedding, text_hash).
+
+        Raises:
+            DatabaseError: If query fails or any embedding is corrupted.
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.execute(
+                    """
+                    SELECT requirement_id, embedding_blob, text_hash, dimension
+                    FROM requirement_embeddings
+                    WHERE model_name = ? AND model_revision = ?
+                    ORDER BY requirement_id
+                    """,
+                    (model_name, model_revision),
+                )
+                results = []
+                for row in cursor.fetchall():
+                    requirement_id = row["requirement_id"]
+                    embedding_bytes = row["embedding_blob"]
+                    text_hash = row["text_hash"]
+                    stored_dimension = row["dimension"]
+
+                    embedding = self._deserialize_embedding(
+                        embedding_bytes, stored_dimension, requirement_id
+                    )
+
+                    results.append((requirement_id, embedding, text_hash))
+                return results
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Failed to get embeddings for model: {e}") from e
+
+    def get_embedding_matrix(
+        self, model_name: str, model_revision: str
+    ) -> tuple[np.ndarray, list[str]] | None:
+        """Get embeddings as a matrix for similarity computation.
+
+        Args:
+            model_name: The model name.
+            model_revision: The model revision.
+
+        Returns:
+            Tuple of (matrix, requirement_ids) where matrix has shape (N, d),
+            or None if no embeddings exist for this model/revision.
+
+        Raises:
+            DatabaseError: If query fails or embeddings are corrupted.
+        """
+        embeddings_data = self.get_embeddings_for_model(model_name, model_revision)
+        if not embeddings_data:
+            return None
+
+        requirement_ids = [item[0] for item in embeddings_data]
+        embeddings = [item[1] for item in embeddings_data]
+        matrix = np.stack(embeddings, axis=0)  # Shape: (N, d)
+        return matrix, requirement_ids
 
     @property
     def project(self) -> Project:
