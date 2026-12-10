@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 # Model configuration
 _MODEL_NAME: Final = "sentence-transformers/all-MiniLM-L6-v2"
+_MODEL_REVISION: Final = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+_PREPROCESSING_VERSION: Final = 1
 _EXPECTED_DIMENSION: Final = 384
 
 # Global model instance for reuse
@@ -54,17 +56,19 @@ def _get_model() -> SentenceTransformer:
         # Load model from standard Hugging Face cache only (no downloads during inference)
         _model = SentenceTransformer(
             _MODEL_NAME,
+            revision=_MODEL_REVISION,
             local_files_only=True,
             device="cpu",
         )
-        logger.info("Loaded embedding model: %s", _MODEL_NAME)
+        logger.info("Loaded embedding model: %s (revision: %s)", _MODEL_NAME, _MODEL_REVISION)
     except OSError as e:
         raise RuntimeError(
-            f"Failed to load embedding model '{_MODEL_NAME}' from local cache. "
+            f"Failed to load embedding model '{_MODEL_NAME}' "
+            f"(revision: {_MODEL_REVISION}) from local cache. "
             f"Model assets not found in the standard Hugging Face cache. "
             f"Run model download during setup: "
             f'python -c "from sentence_transformers import SentenceTransformer; '
-            f"SentenceTransformer('{_MODEL_NAME}')\""
+            f"SentenceTransformer('{_MODEL_NAME}', revision='{_MODEL_REVISION}')\""
         ) from e
 
     return _model
@@ -246,6 +250,24 @@ def get_model_name() -> str:
         The model name string.
     """
     return _MODEL_NAME
+
+
+def get_model_revision() -> str:
+    """Get the pinned revision of the embedding model.
+
+    Returns:
+        The model revision string.
+    """
+    return _MODEL_REVISION
+
+
+def get_preprocessing_version() -> int:
+    """Get the preprocessing version for the embedding pipeline.
+
+    Returns:
+        The preprocessing version integer.
+    """
+    return _PREPROCESSING_VERSION
 
 
 def is_model_loaded() -> bool:

@@ -15,6 +15,8 @@ from framework.embedding import (
     encode_text,
     get_embedding_dimension,
     get_model_name,
+    get_model_revision,
+    get_preprocessing_version,
     is_model_loaded,
     unload_model,
 )
@@ -128,6 +130,14 @@ class TestEmbeddingService:
         """Get model name returns correct value."""
         assert get_model_name() == "sentence-transformers/all-MiniLM-L6-v2"
 
+    def test_get_model_revision(self) -> None:
+        """Get model revision returns correct pinned revision."""
+        assert get_model_revision() == "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+
+    def test_get_preprocessing_version(self) -> None:
+        """Get preprocessing version returns correct value."""
+        assert get_preprocessing_version() == 1
+
     def test_is_model_loaded_initially_false(self) -> None:
         """Model is not loaded initially."""
         assert is_model_loaded() is False
@@ -148,9 +158,12 @@ class TestEmbeddingService:
         mock_model.encode.assert_called_once_with(
             "The system shall save data.", convert_to_numpy=True, normalize_embeddings=False
         )
-        # Verify SentenceTransformer was called with correct args
+        # Verify SentenceTransformer was called with correct args including revision
         mock_st_class.assert_called_once_with(
-            "sentence-transformers/all-MiniLM-L6-v2", local_files_only=True, device="cpu"
+            "sentence-transformers/all-MiniLM-L6-v2",
+            revision="1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+            local_files_only=True,
+            device="cpu",
         )
 
     @patch("framework.embedding.SentenceTransformer")

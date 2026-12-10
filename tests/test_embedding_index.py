@@ -93,9 +93,18 @@ class TestEmbeddingIndex:
         emb1 = self._create_basis_vector(dim, 0)
         emb2 = self._create_basis_vector(dim, 1)
         emb3 = self._create_basis_vector(dim, 2)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb1)
-        storage.save_embedding("REQ-0002", "test-model", "rev1", emb2)
-        storage.save_embedding("REQ-0003", "test-model", "rev1", emb3)
+        expected_text_hash1 = storage._compute_text_hash("The system shall save data.")
+        expected_text_hash2 = storage._compute_text_hash("The system shall load data.")
+        expected_text_hash3 = storage._compute_text_hash("The system shall delete data.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+        storage.save_embedding(
+            "REQ-0003", "test-model", "rev1", emb3, expected_text_hash=expected_text_hash3
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -114,7 +123,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="The system shall save data."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "other-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("The system shall save data.")
+        storage.save_embedding(
+            "REQ-0001", "other-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -152,9 +164,18 @@ class TestEmbeddingIndex:
         emb1 = self._create_basis_vector(dim, 0)  # [1, 0, 0, ...]
         emb2 = self._create_basis_vector(dim, 1)  # [0, 1, 0, ...]
         emb3 = self._create_basis_vector(dim, 2)  # [0, 0, 1, ...]
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb1)
-        storage.save_embedding("REQ-0002", "test-model", "rev1", emb2)
-        storage.save_embedding("REQ-0003", "test-model", "rev1", emb3)
+        expected_text_hash1 = storage._compute_text_hash("First.")
+        expected_text_hash2 = storage._compute_text_hash("Second.")
+        expected_text_hash3 = storage._compute_text_hash("Third.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+        storage.save_embedding(
+            "REQ-0003", "test-model", "rev1", emb3, expected_text_hash=expected_text_hash3
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -185,9 +206,18 @@ class TestEmbeddingIndex:
 
         # Create identical embeddings for all three using basis vector
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
-        storage.save_embedding("REQ-0002", "test-model", "rev1", emb)
-        storage.save_embedding("REQ-0003", "test-model", "rev1", emb)
+        expected_text_hash1 = storage._compute_text_hash("First requirement.")
+        expected_text_hash2 = storage._compute_text_hash("Second requirement.")
+        expected_text_hash3 = storage._compute_text_hash("Third requirement.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb, expected_text_hash=expected_text_hash2
+        )
+        storage.save_embedding(
+            "REQ-0003", "test-model", "rev1", emb, expected_text_hash=expected_text_hash3
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -225,9 +255,18 @@ class TestEmbeddingIndex:
         # emb3 = -0.5 similarity to query
         emb3 = self._create_vector_with_similarity(dim, query, -0.5)
 
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb1)
-        storage.save_embedding("REQ-0002", "test-model", "rev1", emb2)
-        storage.save_embedding("REQ-0003", "test-model", "rev1", emb3)
+        expected_text_hash1 = storage._compute_text_hash("First.")
+        expected_text_hash2 = storage._compute_text_hash("Second.")
+        expected_text_hash3 = storage._compute_text_hash("Third.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+        storage.save_embedding(
+            "REQ-0003", "test-model", "rev1", emb3, expected_text_hash=expected_text_hash3
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -265,7 +304,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="Test."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("Test.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -286,7 +328,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="Test."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("Test.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -306,7 +351,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="Test."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("Test.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -326,7 +374,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="Test."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("Test.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -345,7 +396,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="Test."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("Test.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -386,7 +440,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="First."))
         emb1 = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb1)
+        expected_text_hash1 = storage._compute_text_hash("First.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -396,7 +453,10 @@ class TestEmbeddingIndex:
         # Add another requirement and embedding
         storage.add_requirement(Requirement(id="REQ-0002", text="Second."))
         emb2 = self._create_basis_vector(dim, 1)
-        storage.save_embedding("REQ-0002", "test-model", "rev1", emb2)
+        expected_text_hash2 = storage._compute_text_hash("Second.")
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
 
         # Rebuild
         index.rebuild()
@@ -413,7 +473,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="Test."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("Test.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -433,7 +496,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="Test."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("Test.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -453,7 +519,10 @@ class TestEmbeddingIndex:
         dim = get_embedding_dimension()
         storage.add_requirement(Requirement(id="REQ-0001", text="Test."))
         emb = self._create_basis_vector(dim, 0)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb)
+        expected_text_hash = storage._compute_text_hash("Test.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb, expected_text_hash=expected_text_hash
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -483,8 +552,14 @@ class TestEmbeddingIndex:
         storage.add_requirement(Requirement(id="REQ-0002", text="Second."))
         emb1 = self._create_basis_vector(dim, 0)
         emb2 = self._create_basis_vector(dim, 1)
-        storage.save_embedding("REQ-0001", "test-model", "rev1", emb1)
-        storage.save_embedding("REQ-0002", "test-model", "rev1", emb2)
+        expected_text_hash1 = storage._compute_text_hash("First.")
+        expected_text_hash2 = storage._compute_text_hash("Second.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
 
         index = EmbeddingIndex(storage, "test-model", "rev1")
         index.build()
@@ -622,6 +697,196 @@ class TestEmbeddingIndexValidation:
 
         with pytest.raises(EmbeddingIndexError, match="Duplicate requirement IDs"):
             index._validate_matrix(matrix, ids)
+
+
+class TestEmbeddingIndexPreprocessingVersion:
+    """Tests for EmbeddingIndex handling of preprocessing_version."""
+
+    def _create_basis_vector(self, dim: int, index: int) -> np.ndarray:
+        """Create a unit basis vector (one-hot) at the given index."""
+        vec = np.zeros(dim, dtype=np.float32)
+        vec[index] = 1.0
+        return vec
+
+    def test_build_rejects_unknown_preprocessing_version(self, tmp_path):
+        """Test that build rejects embeddings with unknown preprocessing_version."""
+        project = Project(name="Test Project", project_dir=tmp_path / "test_project")
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        dim = get_embedding_dimension()
+        storage.add_requirement(Requirement(id="REQ-0001", text="First."))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second."))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third."))
+
+        # Add embeddings with current preprocessing_version (1)
+        emb1 = self._create_basis_vector(dim, 0)
+        emb2 = self._create_basis_vector(dim, 1)
+        expected_text_hash1 = storage._compute_text_hash("First.")
+        expected_text_hash2 = storage._compute_text_hash("Second.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+
+        # Manually insert an embedding with unknown preprocessing_version (999)
+        import hashlib
+        import sqlite3
+
+        emb3 = self._create_basis_vector(dim, 2)
+        emb3_bytes = emb3.astype("<f4", copy=False).tobytes()
+        text_hash = hashlib.sha256(b"Third.").hexdigest()
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(
+                """INSERT INTO requirement_embeddings
+                   (requirement_id, model_name, model_revision, text_hash,
+                    dimension, embedding_blob, preprocessing_version, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    "REQ-0003",
+                    "test-model",
+                    "rev1",
+                    text_hash,
+                    dim,
+                    emb3_bytes,
+                    999,
+                    "2024-01-01T00:00:00",
+                ),
+            )
+            conn.commit()
+
+        # Build should fail because of incompatible preprocessing_version
+        index = EmbeddingIndex(storage, "test-model", "rev1")
+        with pytest.raises(EmbeddingIndexError, match="Incompatible preprocessing version"):
+            index.build()
+
+    def test_build_accepts_current_preprocessing_version(self, tmp_path):
+        """Test that build accepts embeddings with current preprocessing_version."""
+        project = Project(name="Test Project", project_dir=tmp_path / "test_project")
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        dim = get_embedding_dimension()
+        storage.add_requirement(Requirement(id="REQ-0001", text="First."))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second."))
+
+        # Add embeddings with current preprocessing_version (1)
+        emb1 = self._create_basis_vector(dim, 0)
+        emb2 = self._create_basis_vector(dim, 1)
+        expected_text_hash1 = storage._compute_text_hash("First.")
+        expected_text_hash2 = storage._compute_text_hash("Second.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+
+        # Build should succeed
+        index = EmbeddingIndex(storage, "test-model", "rev1")
+        index.build()
+
+        assert index.size == 2
+        assert set(index.get_requirement_ids()) == {"REQ-0001", "REQ-0002"}
+
+    def test_build_rejects_legacy_preprocessing_version_0(self, tmp_path):
+        """Test that build rejects legacy embeddings with preprocessing_version=0
+        (unknown legacy) when current is 1."""
+        project = Project(name="Test Project", project_dir=tmp_path / "test_project")
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        dim = get_embedding_dimension()
+        storage.add_requirement(Requirement(id="REQ-0001", text="First."))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second."))
+
+        # Add embeddings with current preprocessing_version (1)
+        emb1 = self._create_basis_vector(dim, 0)
+        emb2 = self._create_basis_vector(dim, 1)
+        expected_text_hash1 = storage._compute_text_hash("First.")
+        expected_text_hash2 = storage._compute_text_hash("Second.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+
+        # Manually set preprocessing_version to 0 (legacy unknown) for both
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute(
+                "UPDATE requirement_embeddings SET preprocessing_version = 0 "
+                "WHERE model_name = 'test-model'"
+            )
+            conn.commit()
+
+        # Build should fail (version 0 is not current version 1)
+        index = EmbeddingIndex(storage, "test-model", "rev1")
+        with pytest.raises(EmbeddingIndexError, match="Incompatible preprocessing version"):
+            index.build()
+
+    def test_build_mixed_preprocessing_versions_rejects_unknown(self, tmp_path):
+        """Test that build rejects when any embedding has unknown preprocessing_version."""
+        project = Project(name="Test Project", project_dir=tmp_path / "test_project")
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        dim = get_embedding_dimension()
+        storage.add_requirement(Requirement(id="REQ-0001", text="First."))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second."))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third."))
+
+        # Add embeddings with current preprocessing_version (1)
+        emb1 = self._create_basis_vector(dim, 0)
+        emb2 = self._create_basis_vector(dim, 1)
+        emb3 = self._create_basis_vector(dim, 2)
+        expected_text_hash1 = storage._compute_text_hash("First.")
+        expected_text_hash2 = storage._compute_text_hash("Second.")
+        expected_text_hash3 = storage._compute_text_hash("Third.")
+        storage.save_embedding(
+            "REQ-0001", "test-model", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "test-model", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+        storage.save_embedding(
+            "REQ-0003", "test-model", "rev1", emb3, expected_text_hash=expected_text_hash3
+        )
+
+        # Manually set one to unknown version (999)
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute(
+                "UPDATE requirement_embeddings SET preprocessing_version = 999 "
+                "WHERE requirement_id = 'REQ-0003'"
+            )
+            conn.commit()
+
+        # Build should fail
+        index = EmbeddingIndex(storage, "test-model", "rev1")
+        with pytest.raises(EmbeddingIndexError, match="Incompatible preprocessing version"):
+            index.build()
+
+    def test_build_empty_repository_with_v3_schema(self, tmp_path):
+        """Test building index with empty repository on v3 schema."""
+        project = Project(name="Test Project", project_dir=tmp_path / "test_project")
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        index = EmbeddingIndex(storage, "test-model", "rev1")
+        index.build()
+
+        assert index.is_built is True
+        assert index.size == 0
+        assert index.get_matrix().shape == (0, get_embedding_dimension())
+        assert index.get_requirement_ids() == []
 
 
 if __name__ == "__main__":

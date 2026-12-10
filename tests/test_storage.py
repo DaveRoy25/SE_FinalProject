@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from pathlib import Path
 
@@ -904,21 +905,24 @@ class TestEmbeddingStorage:
 
         # Save embedding
         embedding = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         storage.save_embedding(
             requirement_id="REQ-0001",
             model_name="sentence-transformers/all-MiniLM-L6-v2",
             model_revision="abc123",
             embedding=embedding,
+            expected_text_hash=expected_text_hash,
         )
 
         # Retrieve and verify
         result = storage.get_embedding("REQ-0001")
         assert result is not None
-        retrieved_embedding, model_name, model_revision, text_hash = result
+        retrieved_embedding, model_name, model_revision, text_hash, preprocessing_version = result
         assert np.allclose(retrieved_embedding, embedding)
         assert model_name == "sentence-transformers/all-MiniLM-L6-v2"
         assert model_revision == "abc123"
-        assert text_hash == storage._compute_text_hash("Test requirement")
+        assert text_hash == expected_text_hash
+        assert preprocessing_version == 1
 
     def test_save_embedding_update(self, tmp_path: Path) -> None:
         """Updating an existing embedding works correctly."""
@@ -930,11 +934,13 @@ class TestEmbeddingStorage:
 
         # Save initial embedding
         embedding1 = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         storage.save_embedding(
             requirement_id="REQ-0001",
             model_name="sentence-transformers/all-MiniLM-L6-v2",
             model_revision="abc123",
             embedding=embedding1,
+            expected_text_hash=expected_text_hash,
         )
 
         # Update with new embedding
@@ -944,14 +950,16 @@ class TestEmbeddingStorage:
             model_name="sentence-transformers/all-MiniLM-L6-v2",
             model_revision="def456",
             embedding=embedding2,
+            expected_text_hash=expected_text_hash,
         )
 
         # Retrieve and verify updated
         result = storage.get_embedding("REQ-0001")
         assert result is not None
-        retrieved_embedding, model_name, model_revision, text_hash = result
+        retrieved_embedding, model_name, model_revision, text_hash, preprocessing_version = result
         assert np.allclose(retrieved_embedding, embedding2)
         assert model_revision == "def456"
+        assert preprocessing_version == 1
 
     def test_save_embedding_nonexistent_requirement_raises(self, tmp_path: Path) -> None:
         """Saving embedding for nonexistent requirement raises DatabaseError."""
@@ -966,6 +974,7 @@ class TestEmbeddingStorage:
                 model_name="sentence-transformers/all-MiniLM-L6-v2",
                 model_revision="abc123",
                 embedding=embedding,
+                expected_text_hash="dummy_hash",
             )
 
     def test_save_embedding_invalid_dimension_raises(self, tmp_path: Path) -> None:
@@ -983,12 +992,14 @@ class TestEmbeddingStorage:
         wrong_dim = expected_dim + 100
         embedding = np.random.randn(wrong_dim).astype(np.float32)
         embedding = embedding / np.linalg.norm(embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         with pytest.raises(DatabaseError, match=f"Expected embedding dimension {expected_dim}"):
             storage.save_embedding(
                 requirement_id="REQ-0001",
                 model_name="sentence-transformers/all-MiniLM-L6-v2",
                 model_revision="abc123",
                 embedding=embedding,
+                expected_text_hash=expected_text_hash,
             )
 
     def test_save_embedding_non_finite_raises(self, tmp_path: Path) -> None:
@@ -1000,6 +1011,7 @@ class TestEmbeddingStorage:
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
 
         embedding = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         embedding[0] = np.nan
         with pytest.raises(DatabaseError, match="non-finite values"):
             storage.save_embedding(
@@ -1007,6 +1019,7 @@ class TestEmbeddingStorage:
                 model_name="sentence-transformers/all-MiniLM-L6-v2",
                 model_revision="abc123",
                 embedding=embedding,
+                expected_text_hash=expected_text_hash,
             )
 
         embedding[0] = np.inf
@@ -1016,6 +1029,7 @@ class TestEmbeddingStorage:
                 model_name="sentence-transformers/all-MiniLM-L6-v2",
                 model_revision="abc123",
                 embedding=embedding,
+                expected_text_hash=expected_text_hash,
             )
 
     def test_save_embedding_zero_norm_raises(self, tmp_path: Path) -> None:
@@ -1027,12 +1041,14 @@ class TestEmbeddingStorage:
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
 
         embedding = np.zeros(384, dtype=np.float32)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         with pytest.raises(DatabaseError, match="zero norm"):
             storage.save_embedding(
                 requirement_id="REQ-0001",
                 model_name="sentence-transformers/all-MiniLM-L6-v2",
                 model_revision="abc123",
                 embedding=embedding,
+                expected_text_hash=expected_text_hash,
             )
 
     def test_save_embedding_not_unit_length_raises(self, tmp_path: Path) -> None:
@@ -1045,12 +1061,14 @@ class TestEmbeddingStorage:
 
         # Not normalized
         embedding = np.ones(384, dtype=np.float32)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         with pytest.raises(DatabaseError, match="not unit length"):
             storage.save_embedding(
                 requirement_id="REQ-0001",
                 model_name="sentence-transformers/all-MiniLM-L6-v2",
                 model_revision="abc123",
                 embedding=embedding,
+                expected_text_hash=expected_text_hash,
             )
 
     def test_save_embedding_wrong_dtype_raises(self, tmp_path: Path) -> None:
@@ -1062,12 +1080,14 @@ class TestEmbeddingStorage:
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
 
         embedding = self._create_valid_embedding().astype(np.float64)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         with pytest.raises(DatabaseError, match="Expected float32"):
             storage.save_embedding(
                 requirement_id="REQ-0001",
                 model_name="sentence-transformers/all-MiniLM-L6-v2",
                 model_revision="abc123",
                 embedding=embedding,
+                expected_text_hash=expected_text_hash,
             )
 
     def test_save_embedding_wrong_ndim_raises(self, tmp_path: Path) -> None:
@@ -1079,13 +1099,61 @@ class TestEmbeddingStorage:
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
 
         embedding = self._create_valid_embedding().reshape(1, -1)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         with pytest.raises(DatabaseError, match="Expected 1D embedding"):
             storage.save_embedding(
                 requirement_id="REQ-0001",
                 model_name="sentence-transformers/all-MiniLM-L6-v2",
                 model_revision="abc123",
                 embedding=embedding,
+                expected_text_hash=expected_text_hash,
             )
+
+    def test_save_embedding_text_changed_between_encoding_and_persistence_raises(
+        self, tmp_path: Path
+    ) -> None:
+        """Saving embedding with mismatched expected_text_hash raises DatabaseError.
+
+        This is a regression test for the case where requirement text changes
+        between encoding (when expected_text_hash is computed) and persistence
+        (when save_embedding is called).
+        """
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add a requirement
+        storage.add_requirement(Requirement(id="REQ-0001", text="Original requirement text"))
+
+        # Compute hash of original text (simulating encoding phase)
+        original_text_hash = storage._compute_text_hash("Original requirement text")
+
+        # Now change the requirement text in the database directly
+        # (simulating text change between encoding and persistence)
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute(
+                "UPDATE requirements SET text = ? WHERE id = ?",
+                ("Modified requirement text", "REQ-0001"),
+            )
+
+        # Try to save embedding with the original hash - should fail
+        embedding = self._create_valid_embedding()
+        with pytest.raises(
+            DatabaseError, match="Requirement text changed between encoding and persistence"
+        ):
+            storage.save_embedding(
+                requirement_id="REQ-0001",
+                model_name="sentence-transformers/all-MiniLM-L6-v2",
+                model_revision="abc123",
+                embedding=embedding,
+                expected_text_hash=original_text_hash,
+            )
+
+        # Verify no embedding was saved (database unchanged)
+        result = storage.get_embedding("REQ-0001")
+        assert result is None
 
     def test_get_embedding_nonexistent_returns_none(self, tmp_path: Path) -> None:
         """Getting embedding for requirement without embedding returns None."""
@@ -1115,11 +1183,13 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Test requirement")
         storage.save_embedding(
             requirement_id="REQ-0001",
             model_name="sentence-transformers/all-MiniLM-L6-v2",
             model_revision="abc123",
             embedding=embedding,
+            expected_text_hash=expected_text_hash,
         )
 
         # Delete embedding
@@ -1153,23 +1223,32 @@ class TestEmbeddingStorage:
         embedding1 = self._create_valid_embedding()
         embedding2 = self._create_valid_embedding()
 
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding1)
-        storage.save_embedding("REQ-0002", "model1", "rev1", embedding2)
+        expected_text_hash1 = storage._compute_text_hash("First requirement")
+        expected_text_hash2 = storage._compute_text_hash("Second requirement")
+
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "model1", "rev1", embedding2, expected_text_hash=expected_text_hash2
+        )
 
         all_embeddings = storage.get_all_embeddings()
         assert len(all_embeddings) == 2
 
         # Check first
-        req_id, emb, model_name, model_rev, text_hash = all_embeddings[0]
+        req_id, emb, model_name, model_rev, text_hash, preprocessing_version = all_embeddings[0]
         assert req_id == "REQ-0001"
         assert np.allclose(emb, embedding1)
         assert model_name == "model1"
         assert model_rev == "rev1"
+        assert preprocessing_version == 1
 
         # Check second
-        req_id, emb, model_name, model_rev, text_hash = all_embeddings[1]
+        req_id, emb, model_name, model_rev, text_hash, preprocessing_version = all_embeddings[1]
         assert req_id == "REQ-0002"
         assert np.allclose(emb, embedding2)
+        assert preprocessing_version == 1
 
     def test_get_embeddings_for_model(self, tmp_path: Path) -> None:
         """Getting embeddings for specific model/revision works correctly."""
@@ -1185,9 +1264,19 @@ class TestEmbeddingStorage:
         emb2 = self._create_valid_embedding()
         emb3 = self._create_valid_embedding()
 
-        storage.save_embedding("REQ-0001", "modelA", "rev1", emb1)
-        storage.save_embedding("REQ-0002", "modelA", "rev1", emb2)
-        storage.save_embedding("REQ-0003", "modelB", "rev1", emb3)
+        expected_text_hash1 = storage._compute_text_hash("First")
+        expected_text_hash2 = storage._compute_text_hash("Second")
+        expected_text_hash3 = storage._compute_text_hash("Third")
+
+        storage.save_embedding(
+            "REQ-0001", "modelA", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "modelA", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+        storage.save_embedding(
+            "REQ-0003", "modelB", "rev1", emb3, expected_text_hash=expected_text_hash3
+        )
 
         # Get for modelA/rev1
         results = storage.get_embeddings_for_model("modelA", "rev1")
@@ -1217,14 +1306,22 @@ class TestEmbeddingStorage:
         emb1 = self._create_valid_embedding()
         emb2 = self._create_valid_embedding()
 
-        storage.save_embedding("REQ-0001", "model1", "rev1", emb1)
-        storage.save_embedding("REQ-0002", "model1", "rev1", emb2)
+        expected_text_hash1 = storage._compute_text_hash("First")
+        expected_text_hash2 = storage._compute_text_hash("Second")
+
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "model1", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
 
         result = storage.get_embedding_matrix("model1", "rev1")
         assert result is not None
-        matrix, req_ids = result
+        matrix, req_ids, preprocessing_versions = result
         assert matrix.shape == (2, 384)
         assert req_ids == ["REQ-0001", "REQ-0002"]
+        assert preprocessing_versions == [1, 1]
         assert np.allclose(matrix[0], emb1)
         assert np.allclose(matrix[1], emb2)
 
@@ -1245,7 +1342,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Delete requirement directly via SQL with foreign keys enabled
         import sqlite3
@@ -1266,12 +1366,15 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Original text"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash1 = storage._compute_text_hash("Original text")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash1
+        )
 
         # Get initial hash
         result = storage.get_embedding("REQ-0001")
         assert result is not None
-        _, _, _, initial_hash = result
+        _, _, _, initial_hash, _ = result
 
         # Update requirement text directly via SQL
         import sqlite3
@@ -1281,11 +1384,14 @@ class TestEmbeddingStorage:
 
         # Save new embedding - should have new hash
         embedding2 = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding2)
+        expected_text_hash2 = storage._compute_text_hash("Modified text")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding2, expected_text_hash=expected_text_hash2
+        )
 
         result = storage.get_embedding("REQ-0001")
         assert result is not None
-        _, _, _, new_hash = result
+        _, _, _, new_hash, _ = result
 
         assert new_hash != initial_hash
         assert new_hash == storage._compute_text_hash("Modified text")
@@ -1330,7 +1436,7 @@ class TestEmbeddingStorage:
         return project
 
     def test_migration_from_v1_preserves_requirements(self, tmp_path: Path) -> None:
-        """Migrating from schema v1 to v2 preserves existing requirements."""
+        """Migrating from schema v1 to v3 preserves existing requirements."""
         # Create genuine v1 database
         project = self._create_v1_database(tmp_path)
 
@@ -1349,7 +1455,7 @@ class TestEmbeddingStorage:
             )
             conn.commit()
 
-        # Open with new storage (triggers migration)
+        # Open with new storage (triggers migration from v1 to v3)
         storage = ProjectStorage(project)
         storage.open()
 
@@ -1363,13 +1469,18 @@ class TestEmbeddingStorage:
 
         # Verify new table exists and works
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("First requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         result = storage.get_embedding("REQ-0001")
         assert result is not None
+        _, _, _, _, preprocessing_version = result
+        assert preprocessing_version == 1  # New embeddings get current version
 
     def test_migration_from_v1_preserves_project_metadata(self, tmp_path: Path) -> None:
-        """Migrating from schema v1 to v2 preserves project metadata."""
+        """Migrating from schema v1 to v3 preserves project metadata."""
         # Create genuine v1 database
         project = self._create_v1_database(tmp_path, "Original Name")
 
@@ -1384,7 +1495,7 @@ class TestEmbeddingStorage:
             )
             conn.commit()
 
-        # Open with new storage (triggers migration)
+        # Open with new storage (triggers migration from v1 to v3)
         storage = ProjectStorage(project)
         storage.open()
 
@@ -1509,7 +1620,7 @@ class TestEmbeddingStorage:
             )
             conn.commit()
 
-        # First open - triggers migration
+        # First open - triggers migration from v1 to v3
         storage1 = ProjectStorage(project)
         storage1.open()
 
@@ -1521,9 +1632,12 @@ class TestEmbeddingStorage:
 
         # Add an embedding
         embedding = self._create_valid_embedding()
-        storage1.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage1._compute_text_hash("First requirement")
+        storage1.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
-        # Reopen again - should work with v2 schema
+        # Reopen again - should work with v3 schema
         storage2 = ProjectStorage(project)
         storage2.open()
 
@@ -1536,35 +1650,11 @@ class TestEmbeddingStorage:
         # Verify embedding persisted
         result = storage2.get_embedding("REQ-0001")
         assert result is not None
-        retrieved_embedding, model_name, model_revision, text_hash = result
+        retrieved_embedding, model_name, model_revision, text_hash, preprocessing_version = result
         assert np.allclose(retrieved_embedding, embedding)
         assert model_name == "model1"
         assert model_revision == "rev1"
-
-    def test_new_project_gets_schema_v2(self, tmp_path: Path) -> None:
-        """New projects are created with schema version 2."""
-        project = self._create_temp_project(tmp_path)
-        storage = ProjectStorage(project)
-        storage.initialize()
-
-        # Verify schema version is 2
-        import sqlite3
-
-        with sqlite3.connect(project.database_path) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.execute("SELECT version FROM schema_info")
-            row = cursor.fetchone()
-            assert row["version"] == 2
-
-        # Verify requirement_embeddings table exists
-        with sqlite3.connect(project.database_path) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.execute(
-                "SELECT name FROM sqlite_master "
-                "WHERE type='table' AND name='requirement_embeddings'"
-            )
-            row = cursor.fetchone()
-            assert row is not None
+        assert preprocessing_version == 1
 
     def test_project_isolation_embeddings(self, tmp_path: Path) -> None:
         """Different projects have isolated embedding storage."""
@@ -1575,13 +1665,19 @@ class TestEmbeddingStorage:
         storage1.initialize()
         storage1.add_requirement(Requirement(id="REQ-0001", text="Project 1 req"))
         emb1 = self._create_valid_embedding()
-        storage1.save_embedding("REQ-0001", "model1", "rev1", emb1)
+        expected_text_hash1 = storage1._compute_text_hash("Project 1 req")
+        storage1.save_embedding(
+            "REQ-0001", "model1", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
 
         storage2 = ProjectStorage(project2)
         storage2.initialize()
         storage2.add_requirement(Requirement(id="REQ-0001", text="Project 2 req"))
         emb2 = self._create_valid_embedding()
-        storage2.save_embedding("REQ-0001", "model1", "rev1", emb2)
+        expected_text_hash2 = storage2._compute_text_hash("Project 2 req")
+        storage2.save_embedding(
+            "REQ-0001", "model1", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
 
         # Each project has its own embedding for REQ-0001
         result1 = storage1.get_embedding("REQ-0001")
@@ -1599,7 +1695,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Corrupt the embedding blob directly
         import sqlite3
@@ -1622,7 +1721,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Corrupt the embedding blob to have wrong length
         import sqlite3
@@ -1645,7 +1747,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Corrupt the stored dimension
         import sqlite3
@@ -1668,7 +1773,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Corrupt the embedding blob to be text instead of BLOB
         import sqlite3
@@ -1691,7 +1799,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Corrupt the stored dimension
         import sqlite3
@@ -1714,7 +1825,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Corrupt the embedding blob to be text instead of BLOB
         import sqlite3
@@ -1737,7 +1851,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Corrupt the stored dimension
         import sqlite3
@@ -1760,7 +1877,10 @@ class TestEmbeddingStorage:
 
         storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
         embedding = self._create_valid_embedding()
-        storage.save_embedding("REQ-0001", "model1", "rev1", embedding)
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
 
         # Corrupt the embedding blob to be text instead of BLOB
         import sqlite3
@@ -1774,3 +1894,526 @@ class TestEmbeddingStorage:
         # Retrieval should fail
         with pytest.raises(DatabaseError, match="expected BLOB, got str"):
             storage.get_embeddings_for_model("model1", "rev1")
+
+    def _create_v2_database(self, tmp_path: Path, project_name: str = "Test Project") -> Project:
+        """Create a genuine v2 database (schema version 2, with requirement_embeddings
+        table but no preprocessing_version)."""
+        project = Project(name=project_name, project_dir=tmp_path / "TestProject")
+        project.project_dir.mkdir(parents=True, exist_ok=True)
+
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.executescript("""
+                CREATE TABLE schema_info (
+                    version INTEGER PRIMARY KEY
+                );
+
+                CREATE TABLE project_metadata (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE TABLE requirements (
+                    id TEXT PRIMARY KEY,
+                    text TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE requirement_embeddings (
+                    requirement_id TEXT PRIMARY KEY,
+                    model_name TEXT NOT NULL,
+                    model_revision TEXT NOT NULL,
+                    text_hash TEXT NOT NULL,
+                    dimension INTEGER NOT NULL,
+                    embedding_blob BLOB NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (requirement_id) REFERENCES requirements (id) ON DELETE CASCADE
+                );
+
+                INSERT INTO schema_info (version) VALUES (2);
+            """)
+            # Save project metadata
+            data = project.to_dict()
+            for key, value in data.items():
+                if value is not None:
+                    conn.execute(
+                        "INSERT INTO project_metadata (key, value) VALUES (?, ?)", (key, value)
+                    )
+            conn.commit()
+
+        return project
+
+    def test_migration_from_v2_to_v3_preserves_requirements(self, tmp_path: Path) -> None:
+        """Migrating from schema v2 to v3 preserves existing requirements and embeddings."""
+        # Create genuine v2 database
+        project = self._create_v2_database(tmp_path)
+
+        # Add requirements directly to v2 database
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(
+                "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
+                ("REQ-0001", "First requirement", "2024-01-01T00:00:00"),
+            )
+            conn.execute(
+                "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
+                ("REQ-0002", "Second requirement", "2024-01-02T00:00:00"),
+            )
+            conn.commit()
+
+        # Add embeddings to v2 database (without preprocessing_version)
+        embedding = self._create_valid_embedding()
+        embedding_bytes = embedding.astype("<f4", copy=False).tobytes()
+        text_hash = hashlib.sha256(b"First requirement").hexdigest()
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(
+                """INSERT INTO requirement_embeddings
+                   (requirement_id, model_name, model_revision, text_hash,
+                    dimension, embedding_blob, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    "REQ-0001",
+                    "model1",
+                    "rev1",
+                    text_hash,
+                    384,
+                    embedding_bytes,
+                    "2024-01-01T00:00:00",
+                ),
+            )
+            conn.commit()
+
+        # Open with new storage (triggers migration from v2 to v3)
+        storage = ProjectStorage(project)
+        storage.open()
+
+        # Verify requirements preserved
+        requirements = storage.get_requirements()
+        assert len(requirements) == 2
+        assert requirements[0].id == "REQ-0001"
+        assert requirements[0].text == "First requirement"
+        assert requirements[1].id == "REQ-0002"
+        assert requirements[1].text == "Second requirement"
+
+        # Verify embedding preserved and preprocessing_version defaults to 0 (unknown)
+        result = storage.get_embedding("REQ-0001")
+        assert result is not None
+        retrieved_embedding, model_name, model_revision, text_hash, preprocessing_version = result
+        assert np.allclose(retrieved_embedding, embedding)
+        assert model_name == "model1"
+        assert model_revision == "rev1"
+        assert preprocessing_version == 0  # Default for legacy embeddings (unknown)
+
+        # Verify schema version is now 3
+        with sqlite3.connect(project.database_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT version FROM schema_info")
+            row = cursor.fetchone()
+            assert row["version"] == 3
+
+        # Verify preprocessing_version column exists
+        with sqlite3.connect(project.database_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("PRAGMA table_info(requirement_embeddings)")
+            columns = {row["name"] for row in cursor.fetchall()}
+            assert "preprocessing_version" in columns
+
+    def test_migration_from_v2_to_v3_preserves_project_metadata(self, tmp_path: Path) -> None:
+        """Migrating from schema v2 to v3 preserves project metadata."""
+        # Create genuine v2 database
+        project = self._create_v2_database(tmp_path, "Original Name")
+
+        # Update project metadata in v2 database
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("UPDATE project_metadata SET value = 'Updated Name' WHERE key = 'name'")
+            conn.execute(
+                "INSERT INTO project_metadata (key, value) VALUES (?, ?)",
+                ("source_code_dir", "/some/source"),
+            )
+            conn.commit()
+
+        # Open with new storage (triggers migration)
+        storage = ProjectStorage(project)
+        storage.open()
+
+        # Verify metadata preserved
+        assert storage.project.name == "Updated Name"
+        assert storage.project.source_code_dir == Path("/some/source")
+
+    def test_migration_v2_to_v3_rollback_on_failure(self, tmp_path: Path) -> None:
+        """Migration from v2 to v3 rolls back on failure, leaving database intact."""
+        # Create genuine v2 database
+        project = self._create_v2_database(tmp_path)
+
+        # Add a requirement
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(
+                "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
+                ("REQ-0001", "Test requirement", "2024-01-01T00:00:00"),
+            )
+            conn.commit()
+
+        # Corrupt the v2 database to cause migration failure
+        # (drop requirement_embeddings table to make _validate_v2_schema fail)
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("DROP TABLE requirement_embeddings")
+            conn.commit()
+
+        # Attempt to open - should fail with DatabaseError
+        storage = ProjectStorage(project)
+        with pytest.raises(DatabaseError, match="missing required v2 tables"):
+            storage.open()
+
+        # Verify database still has v2 schema (version 2)
+        with sqlite3.connect(project.database_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT version FROM schema_info")
+            row = cursor.fetchone()
+            assert row["version"] == 2
+
+    def test_migration_v2_to_v3_preserves_data_on_successful_reopen(self, tmp_path: Path) -> None:
+        """Migration from v2 to v3 preserves all data and allows successful reopening."""
+        # Create genuine v2 database with requirements, metadata, and embeddings
+        project = self._create_v2_database(tmp_path, "Test Project")
+
+        import hashlib
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(
+                "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
+                ("REQ-0001", "First requirement", "2024-01-01T00:00:00"),
+            )
+            conn.execute(
+                "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
+                ("REQ-0002", "Second requirement", "2024-01-02T00:00:00"),
+            )
+            conn.execute("UPDATE project_metadata SET value = 'Updated Name' WHERE key = 'name'")
+            conn.execute(
+                "INSERT INTO project_metadata (key, value) VALUES (?, ?)",
+                ("source_code_dir", "/some/source"),
+            )
+            # Add embedding
+            embedding = self._create_valid_embedding()
+            embedding_bytes = embedding.astype("<f4", copy=False).tobytes()
+            text_hash = hashlib.sha256(b"First requirement").hexdigest()
+            conn.execute(
+                """INSERT INTO requirement_embeddings
+                   (requirement_id, model_name, model_revision, text_hash,
+                    dimension, embedding_blob, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    "REQ-0001",
+                    "model1",
+                    "rev1",
+                    text_hash,
+                    384,
+                    embedding_bytes,
+                    "2024-01-01T00:00:00",
+                ),
+            )
+            conn.commit()
+
+        # First open - triggers migration
+        storage1 = ProjectStorage(project)
+        storage1.open()
+
+        # Verify data after migration
+        requirements = storage1.get_requirements()
+        assert len(requirements) == 2
+        assert storage1.project.name == "Updated Name"
+        assert storage1.project.source_code_dir == Path("/some/source")
+
+        # Verify embedding preserved with preprocessing_version = 0 (unknown)
+        result = storage1.get_embedding("REQ-0001")
+        assert result is not None
+        retrieved_embedding, model_name, model_revision, text_hash, preprocessing_version = result
+        assert np.allclose(retrieved_embedding, embedding)
+        assert preprocessing_version == 0
+
+        # Reopen again - should work with v3 schema
+        storage2 = ProjectStorage(project)
+        storage2.open()
+
+        # Verify everything still works
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 2
+        assert storage2.project.name == "Updated Name"
+        assert storage2.project.source_code_dir == Path("/some/source")
+
+        # Verify embedding persisted
+        result = storage2.get_embedding("REQ-0001")
+        assert result is not None
+        retrieved_embedding, model_name, model_revision, text_hash, preprocessing_version = result
+        assert np.allclose(retrieved_embedding, embedding)
+        assert model_name == "model1"
+        assert model_revision == "rev1"
+        assert preprocessing_version == 0
+
+    def test_new_project_gets_schema_v3(self, tmp_path: Path) -> None:
+        """New projects are created with schema version 3."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Verify schema version is 3
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT version FROM schema_info")
+            row = cursor.fetchone()
+            assert row["version"] == 3
+
+        # Verify requirement_embeddings table has preprocessing_version column
+        with sqlite3.connect(project.database_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("PRAGMA table_info(requirement_embeddings)")
+            columns = {row["name"] for row in cursor.fetchall()}
+            assert "preprocessing_version" in columns
+
+    def test_save_embedding_includes_preprocessing_version(self, tmp_path: Path) -> None:
+        """Saving an embedding stores the preprocessing_version."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
+
+        embedding = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            requirement_id="REQ-0001",
+            model_name="sentence-transformers/all-MiniLM-L6-v2",
+            model_revision="abc123",
+            embedding=embedding,
+            expected_text_hash=expected_text_hash,
+        )
+
+        # Retrieve and verify preprocessing_version is included
+        result = storage.get_embedding("REQ-0001")
+        assert result is not None
+        retrieved_embedding, model_name, model_revision, text_hash, preprocessing_version = result
+        assert np.allclose(retrieved_embedding, embedding)
+        assert preprocessing_version == 1  # Current preprocessing version
+
+    def test_get_all_embeddings_includes_preprocessing_version(self, tmp_path: Path) -> None:
+        """Getting all embeddings returns preprocessing_version."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="First requirement"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second requirement"))
+
+        embedding1 = self._create_valid_embedding()
+        embedding2 = self._create_valid_embedding()
+
+        expected_text_hash1 = storage._compute_text_hash("First requirement")
+        expected_text_hash2 = storage._compute_text_hash("Second requirement")
+
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "model1", "rev1", embedding2, expected_text_hash=expected_text_hash2
+        )
+
+        all_embeddings = storage.get_all_embeddings()
+        assert len(all_embeddings) == 2
+
+        # Check first
+        req_id, emb, model_name, model_rev, text_hash, preprocessing_version = all_embeddings[0]
+        assert req_id == "REQ-0001"
+        assert np.allclose(emb, embedding1)
+        assert preprocessing_version == 1
+
+        # Check second
+        req_id, emb, model_name, model_rev, text_hash, preprocessing_version = all_embeddings[1]
+        assert req_id == "REQ-0002"
+        assert np.allclose(emb, embedding2)
+        assert preprocessing_version == 1
+
+    def test_get_embeddings_for_model_includes_preprocessing_version(self, tmp_path: Path) -> None:
+        """Getting embeddings for specific model/revision returns preprocessing_version."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second"))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third"))
+
+        emb1 = self._create_valid_embedding()
+        emb2 = self._create_valid_embedding()
+        emb3 = self._create_valid_embedding()
+
+        expected_text_hash1 = storage._compute_text_hash("First")
+        expected_text_hash2 = storage._compute_text_hash("Second")
+        expected_text_hash3 = storage._compute_text_hash("Third")
+
+        storage.save_embedding(
+            "REQ-0001", "modelA", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "modelA", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+        storage.save_embedding(
+            "REQ-0003", "modelB", "rev1", emb3, expected_text_hash=expected_text_hash3
+        )
+
+        # Get for modelA/rev1
+        results = storage.get_embeddings_for_model("modelA", "rev1")
+        assert len(results) == 2
+        for _req_id, _emb, _text_hash, preprocessing_version in results:
+            assert preprocessing_version == 1
+
+        # Get for modelB/rev1
+        results = storage.get_embeddings_for_model("modelB", "rev1")
+        assert len(results) == 1
+        req_id, emb, text_hash, preprocessing_version = results[0]
+        assert preprocessing_version == 1
+
+    def test_embedding_serialized_as_little_endian_float32(self, tmp_path: Path) -> None:
+        """Embeddings are explicitly serialized as little-endian float32."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
+
+        embedding = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            requirement_id="REQ-0001",
+            model_name="sentence-transformers/all-MiniLM-L6-v2",
+            model_revision="abc123",
+            embedding=embedding,
+            expected_text_hash=expected_text_hash,
+        )
+
+        # Verify the stored bytes are little-endian float32
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT embedding_blob FROM requirement_embeddings "
+                "WHERE requirement_id = 'REQ-0001'"
+            )
+            row = cursor.fetchone()
+            stored_bytes = row["embedding_blob"]
+
+        # Deserialize as little-endian float32 and verify
+        deserialized = np.frombuffer(stored_bytes, dtype="<f4")
+        assert np.allclose(deserialized, embedding)
+        assert deserialized.dtype == np.dtype("<f4")
+
+    def test_legacy_embedding_without_preprocessing_version_defaults_to_0(
+        self, tmp_path: Path
+    ) -> None:
+        """Legacy embeddings (v2 schema) without preprocessing_version default to 0 (unknown)."""
+        project = self._create_v2_database(tmp_path)
+
+        import hashlib
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(
+                "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
+                ("REQ-0001", "Test requirement", "2024-01-01T00:00:00"),
+            )
+            embedding = self._create_valid_embedding()
+            embedding_bytes = embedding.astype("<f4", copy=False).tobytes()
+            text_hash = hashlib.sha256(b"Test requirement").hexdigest()
+            conn.execute(
+                """INSERT INTO requirement_embeddings
+                   (requirement_id, model_name, model_revision, text_hash,
+                    dimension, embedding_blob, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    "REQ-0001",
+                    "model1",
+                    "rev1",
+                    text_hash,
+                    384,
+                    embedding_bytes,
+                    "2024-01-01T00:00:00",
+                ),
+            )
+            conn.commit()
+
+        # Open with new storage (triggers migration)
+        storage = ProjectStorage(project)
+        storage.open()
+
+        # Verify preprocessing_version defaults to 0 (unknown)
+        result = storage.get_embedding("REQ-0001")
+        assert result is not None
+        _, _, _, _, preprocessing_version = result
+        assert preprocessing_version == 0
+
+    def test_legacy_embedding_unknown_preprocessing_version_treated_as_incompatible(
+        self, tmp_path: Path
+    ) -> None:
+        """Legacy embeddings with unknown preprocessing versions are treated as incompatible.
+
+        This test verifies that embeddings with preprocessing_version != current version
+        are flagged as incompatible. The storage layer preserves them but the application
+        layer should reject them during index building.
+        """
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
+
+        # Manually insert an embedding with a different preprocessing_version
+        import hashlib
+        import sqlite3
+
+        embedding = self._create_valid_embedding()
+        embedding_bytes = embedding.astype("<f4", copy=False).tobytes()
+        text_hash = hashlib.sha256(b"Test requirement").hexdigest()
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute(
+                """INSERT INTO requirement_embeddings
+                   (requirement_id, model_name, model_revision, text_hash,
+                    dimension, embedding_blob, preprocessing_version, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    "REQ-0001",
+                    "model1",
+                    "rev1",
+                    text_hash,
+                    384,
+                    embedding_bytes,
+                    999,
+                    "2024-01-01T00:00:00",
+                ),
+            )
+            conn.commit()
+
+        # Storage layer retrieves it (preserves all approved requirements)
+        result = storage.get_embedding("REQ-0001")
+        assert result is not None
+        _, _, _, _, preprocessing_version = result
+        assert preprocessing_version == 999  # Preserved as-is
+
+        # But application layer should treat this as incompatible
+        # (This is tested at the embedding_index level)

@@ -10,7 +10,7 @@ import logging
 
 import numpy as np
 
-from framework.embedding import get_embedding_dimension
+from framework.embedding import get_embedding_dimension, get_preprocessing_version
 from framework.storage import ProjectStorage
 
 logger = logging.getLogger(__name__)
@@ -102,7 +102,25 @@ class EmbeddingIndex:
             logger.info("Embedding index built with 0 embeddings (empty repository)")
             return
 
-        matrix, requirement_ids = result
+        matrix, requirement_ids, preprocessing_versions = result
+
+        # Validate preprocessing versions count matches matrix rows
+        if len(preprocessing_versions) != matrix.shape[0]:
+            raise EmbeddingIndexError(
+                f"Preprocessing version count ({len(preprocessing_versions)}) "
+                f"does not match matrix rows ({matrix.shape[0]})"
+            )
+
+        # Validate preprocessing versions - accept only exact match with current version
+        current_version = get_preprocessing_version()
+        for i, version in enumerate(preprocessing_versions):
+            if version != current_version:
+                req_id = requirement_ids[i]
+                raise EmbeddingIndexError(
+                    f"Incompatible preprocessing version {version} for requirement {req_id}. "
+                    f"Expected {current_version} (current). "
+                    f"Legacy embeddings with unknown preprocessing versions are incompatible."
+                )
 
         # Validate matrix
         self._validate_matrix(matrix, requirement_ids)

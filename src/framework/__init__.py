@@ -8,4 +8,22 @@ and validating software behavior through externally observable
 interfaces.
 """
 
+from framework.embedding_cache import (
+    EmbeddingCacheEntry,
+    EmbeddingCacheInspector,
+    EmbeddingCacheManager,
+    EmbeddingCacheStatus,
+    EmbeddingCacheSynchronizer,
+    EmbeddingCacheSynchronizerError,
+)
+
 __version__ = "0.1.0"
+
+__all__ = [
+    "EmbeddingCacheEntry",
+    "EmbeddingCacheInspector",
+    "EmbeddingCacheManager",
+    "EmbeddingCacheStatus",
+    "EmbeddingCacheSynchronizer",
+    "EmbeddingCacheSynchronizerError",
+]
