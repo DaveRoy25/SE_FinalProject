@@ -6,6 +6,9 @@ independent of any GUI framework. It can be independently tested and extended.
 
 from __future__ import annotations
 
+import numpy as np
+
+from framework.embedding import get_model_name, get_model_revision
 from framework.models.requirements import Requirement
 from framework.storage import ProjectStorage
 
@@ -50,6 +53,50 @@ class RequirementManager:
         req_id = f"REQ-{self._id_counter:04d}"
         requirement = Requirement(id=req_id, text=stripped)
         self._storage.add_requirement(requirement)
+        self._id_counter += 1
+        return requirement
+
+    def add_requirement_with_embedding(self, text: str, embedding: np.ndarray) -> Requirement:
+        """Add a new requirement with its embedding atomically.
+
+        This method generates the requirement ID, creates the Requirement object,
+        and saves both the requirement and its embedding in a single atomic transaction.
+        The internal ID counter is updated only on successful persistence.
+
+        Args:
+            text: The natural-language requirement text.
+            embedding: Normalized float32 embedding vector for the requirement.
+
+        Returns:
+            The created Requirement object with generated ID.
+
+        Raises:
+            TypeError: If text is not a string or embedding is not a numpy array.
+            ValueError: If the text is empty or whitespace-only.
+            ProjectStorageError: If the requirement or embedding cannot be persisted.
+        """
+        if not isinstance(text, str):
+            raise TypeError(f"Requirement text must be a string, got {type(text).__name__}")
+
+        if not isinstance(embedding, np.ndarray):
+            raise TypeError(f"Embedding must be a numpy array, got {type(embedding).__name__}")
+
+        stripped = text.strip()
+        if not stripped:
+            raise ValueError("Requirement text must not be empty or whitespace-only")
+
+        req_id = f"REQ-{self._id_counter:04d}"
+        requirement = Requirement(id=req_id, text=stripped)
+
+        # Save requirement and embedding atomically
+        self._storage.save_requirement_and_embedding(
+            requirement=requirement,
+            model_name=get_model_name(),
+            model_revision=get_model_revision(),
+            embedding=embedding,
+        )
+
+        # Only increment counter on successful save
         self._id_counter += 1
         return requirement
 

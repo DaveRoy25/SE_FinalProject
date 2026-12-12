@@ -35,8 +35,8 @@ The execution engine runs test actions concurrently with active observers; the d
 
 | Component | Responsibility and boundaries |
 |---|---|
-| Requirement Consistency Agent | Compare submitted requirements against approved context; distinguish conflict from refinement; report uncertainty; never silently resolve a conflict. |
-| Requirement Repository | Persist approved requirements, identifiers, versions and context; retain traceability when a requirement is replaced. |
+| Requirement Consistency Agent | Compare submitted requirements against approved context; distinguish conflict from refinement; report uncertainty; never silently resolve a conflict. Implements conservative normalization, exact duplicate detection, matrix-based candidate retrieval, bidirectional NLI classification with directional argmax, and admission recommendation with coverage disclosure. |
+| Requirement Repository | Persist approved requirements, identifiers, versions and context; retain traceability when a requirement is replaced. Includes persistent embedding cache with model/revision/preprocessing version tracking. |
 | Test Understanding Agent | Combine approved requirements with source/system information to extract behaviors, targets, interfaces, actions, strategies, observers, rules and evidence needs. Requirements define expected outcomes; implementation does not override them. |
 | Structured Test Specification | Machine-readable, validated intermediate artifact shared by downstream components. |
 | Automated Test Generation | Generate executable test actions from the specification; do not invent or weaken validation targets. |
@@ -62,7 +62,7 @@ Preserve the book's component boundaries. The following are candidate implementa
 
 | Component | Independent engineering | AI assistance or specialized ML candidates |
 |---|---|---|
-| Requirement Consistency Agent | Candidate retrieval, scoped constraint comparison, conflict decision logic and uncertainty handling | Local embeddings, NLI classifier, possible fine-tuning; general LLM for ambiguous cases |
+| Requirement Consistency Agent | Candidate retrieval (matrix-based cosine similarity), scoped constraint comparison (deferred), conflict decision logic (directional argmax), uncertainty handling, coverage disclosure, admission recommendation | Local embeddings (MiniLM), NLI classifier (DeBERTa-v3-small), bidirectional NLI with directional argmax classification; fine-tuning deferred |
 | Test Understanding Agent | Static source analysis (initially Python AST), interface/dependency detection, behavior-to-interface mapping | Natural-language interpretation and unresolved cases |
 | Strategy and observer selection | Capability registry, compatibility checks and selection rules | Optional assistance where deterministic selection is insufficient |
 | Automated Test Generation | Specification-to-action/code translation, reusable action library and templates where applicable | Custom action generation for cases not covered by templates |

@@ -17,8 +17,11 @@ from PySide6.QtWidgets import (
 )
 
 from framework.consistency import (
+    AdmissionRecommendation,
     AnalysisResult,
+    AnalysisResultType,
 )
+from framework.embedding_cache import EmbeddingCacheManager
 from framework.gui.analysis_widgets import LoadingIndicator, ResultPanel
 from framework.gui.analysis_worker import AnalysisWorker
 from framework.gui.styles import (
@@ -31,7 +34,7 @@ from framework.gui.styles import (
     TEXT_EDIT_STYLE,
 )
 from framework.requirements_manager import RequirementManager
-from framework.storage import DatabaseError, ProjectStorageError
+from framework.storage import DatabaseError, ProjectStorage, ProjectStorageError
 
 
 class RequirementsPage(QWidget):
@@ -39,13 +42,21 @@ class RequirementsPage(QWidget):
 
     requirement_added = Signal(str)
 
-    def __init__(self, manager: RequirementManager) -> None:
+    def __init__(
+        self,
+        manager: RequirementManager,
+        storage: ProjectStorage | None = None,
+        embedding_cache_manager: EmbeddingCacheManager | None = None,
+    ) -> None:
         super().__init__()
         self._manager = manager
+        self._storage = storage
+        self._embedding_cache_manager = embedding_cache_manager
         self._analysis_thread: QThread | None = None
         self._analysis_worker: AnalysisWorker | None = None
         self._pending_text: str = ""
         self._analysis_active: bool = False
+        self._last_analysis_result: AnalysisResult | None = None
         self._setup_ui()
         self._connect_signals()
         self._refresh_requirements_list()
@@ -82,7 +93,7 @@ class RequirementsPage(QWidget):
         # Add button - right aligned
         button_layout = QHBoxLayout()
         button_layout.addStretch()
-        self._add_button = QPushButton("Add Requirement")
+        self._add_button = QPushButton("Analyze Requirement")
         self._add_button.setFixedHeight(36)
         self._add_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._add_button.setStyleSheet(PRIMARY_BUTTON_STYLE)
@@ -99,6 +110,7 @@ class RequirementsPage(QWidget):
         self._result_panel = ResultPanel()
         self._result_panel.edit_requested.connect(self._on_edit_requested)
         self._result_panel.discard_requested.connect(self._on_discard_requested)
+        self._result_panel.approve_requested.connect(self._on_approve_requested)
         layout.addWidget(self._result_panel)
 
         # Requirements list panel
@@ -149,12 +161,15 @@ class RequirementsPage(QWidget):
         """Update status when text changes (only when not analyzing)."""
         if self._analysis_active:
             return
+        # Clear pending analysis when input changes
+        self._pending_text = ""
+        self._last_analysis_result = None
         # Invalidate stale duplicate results when user manually changes text
         if self._result_panel.isVisible():
             self._result_panel.hide()
         text = self._requirement_input.toPlainText().strip()
         if text:
-            self._status_label.setText(f"Ready to add requirement ({len(text)} characters)")
+            self._status_label.setText(f"Ready to analyze requirement ({len(text)} characters)")
         else:
             self._status_label.setText("Ready")
 
@@ -177,6 +192,7 @@ class RequirementsPage(QWidget):
 
         # Capture the submitted text and existing requirements for analysis
         self._pending_text = text
+        self._last_analysis_result = None
         try:
             existing_reqs = [(req.id, req.text) for req in self._manager.get_requirements()]
         except (DatabaseError, ProjectStorageError) as e:
@@ -190,7 +206,9 @@ class RequirementsPage(QWidget):
         # Start analysis in background thread
         # Ensure any previous thread/worker references are cleared before creating new ones
         self._analysis_thread = QThread()
-        self._analysis_worker = AnalysisWorker(text, existing_reqs)
+        self._analysis_worker = AnalysisWorker(
+            text, existing_reqs, self._storage, self._embedding_cache_manager
+        )
         self._analysis_worker.moveToThread(self._analysis_thread)
 
         # Connect thread finished to worker deleteLater BEFORE starting thread
@@ -222,21 +240,41 @@ class RequirementsPage(QWidget):
 
     def _on_analysis_finished(self, result: AnalysisResult) -> None:
         """Handle analysis completion."""
+        # Store the analysis result for approval guards
+        self._last_analysis_result = result
+
         # Keep analysis_active True until cleanup is complete
         # Process result while still in analysis state
-        if result.is_duplicate:
-            # DUPLICATE - don't save, show result with edit/discard actions
+        if (
+            result.result_type == AnalysisResultType.DUPLICATE
+            and result.analysis_scope == "exact_match_only"
+        ):
+            # Exact duplicate - don't save, show result with edit/discard actions
             self._result_panel.show_duplicate_result(result)
             self._status_label.setText("Duplicate requirement detected")
+        elif result.admission_recommendation == AdmissionRecommendation.REVIEW_REQUIRED:
+            # Semantic analysis found blocking findings - show for review
+            self._result_panel.show_semantic_result(result)
+            self._status_label.setText("Requirement needs review")
+        elif result.admission_recommendation == AdmissionRecommendation.NO_BLOCKING_FINDINGS:
+            # No blocking findings - show for approval
+            self._result_panel.show_semantic_result(result)
+            self._status_label.setText("No blocking findings - ready for approval")
         else:
-            # NO_EXACT_DUPLICATE - save the requirement
-            self._save_and_refresh(result)
+            # Analysis failed or unexpected state - show error
+            self._result_panel.show_error(
+                f"Analysis completed with unexpected state: {result.result_type.value}"
+            )
+            self._status_label.setText("Analysis failed")
 
     def _on_analysis_error(self, error_message: str) -> None:
-        """Handle analysis error."""
+        """Handle analysis error - never fall back to exact-only approval."""
         # Keep analysis_active True until cleanup is complete
         self._result_panel.show_error(f"Analysis failed: {error_message}")
         self._status_label.setText("Analysis failed")
+        # Clear pending text and analysis result to prevent approval with failed analysis
+        self._pending_text = ""
+        self._last_analysis_result = None
 
     def _cleanup_analysis_thread(self) -> None:
         """Clean up thread after analysis."""
@@ -252,13 +290,87 @@ class RequirementsPage(QWidget):
         self._add_button.setEnabled(True)
         self._requirement_input.setEnabled(True)
         self._loading_indicator.stop_animation()
-        self._status_label.setText("Ready")
+        # Don't reset status here - let the result panel handle it
 
-    def _save_and_refresh(self, result: AnalysisResult) -> None:
-        """Save the requirement and refresh the display."""
+    def _on_approve_requested(self) -> None:
+        """Handle Approve & Save action - persist the requirement."""
+        self._save_and_refresh()
+
+    def _save_and_refresh(self) -> None:
+        """Save the requirement and its embedding atomically.
+
+        Approval guards:
+        - Successful analysis completed (result exists)
+        - NO_BLOCKING_FINDINGS admission recommendation
+        - Submitted text unchanged since analysis
+        - No active analysis in progress
+        """
+        # Approval guard: check analysis state
+        if not hasattr(self, "_last_analysis_result") or self._last_analysis_result is None:
+            self._result_panel.show_error("No analysis result available. Please analyze first.")
+            self._status_label.setText("No analysis result")
+            return
+
+        result = self._last_analysis_result
+
+        # Approval guard: successful analysis
+        if (
+            result.result_type == AnalysisResultType.DUPLICATE
+            and result.analysis_scope == "exact_match_only"
+        ):
+            self._result_panel.show_error("Cannot approve exact duplicate requirement.")
+            self._status_label.setText("Exact duplicate - cannot approve")
+            return
+
+        # Approval guard: NO_BLOCKING_FINDINGS
+        if result.admission_recommendation != AdmissionRecommendation.NO_BLOCKING_FINDINGS:
+            self._result_panel.show_error(
+                "Cannot approve requirement with blocking findings. "
+                "Please review or edit the requirement."
+            )
+            self._status_label.setText("Blocking findings present - cannot approve")
+            return
+
+        # Approval guard: submitted text unchanged
+        current_text = self._requirement_input.toPlainText().strip()
+        if current_text != self._pending_text:
+            self._result_panel.show_error(
+                "Requirement text has been modified since analysis. "
+                "Please re-analyze before approving."
+            )
+            self._status_label.setText("Text modified - re-analyze required")
+            return
+
+        # Approval guard: no active analysis
+        if self._analysis_active:
+            self._result_panel.show_error("Analysis in progress. Please wait.")
+            self._status_label.setText("Analysis in progress")
+            return
+
+        # Approval guard: embedding must be available from analysis
+        if result.submitted_embedding is None:
+            self._result_panel.show_error(
+                "No embedding available from analysis. Please re-analyze."
+            )
+            self._status_label.setText("Missing embedding - re-analyze required")
+            return
+
         requirement = None
         try:
-            requirement = self._manager.add_requirement(self._pending_text)
+            import numpy as np
+
+            embedding = np.array(result.submitted_embedding, dtype=np.float32)
+
+            # Use RequirementManager's atomic method for requirement + embedding
+            requirement = self._manager.add_requirement_with_embedding(
+                text=self._pending_text,
+                embedding=embedding,
+            )
+
+            # Invalidate the cache so the next analysis rebuilds the index
+            if self._embedding_cache_manager:
+                self._embedding_cache_manager.invalidate()
+
         except ValueError as e:
             # Validation error - keep input, show error
             self._result_panel.show_error(str(e))
@@ -266,13 +378,28 @@ class RequirementsPage(QWidget):
             return
         except (DatabaseError, ProjectStorageError) as e:
             # Storage error - preserve input, show meaningful error
+            # Clear pending analysis state but preserve user input
+            self._last_analysis_result = None
             self._result_panel.show_error(f"Could not save requirement to database:\n{e}")
             self._status_label.setText("Failed to save requirement")
             return
+        except Exception as e:
+            # Any other error - rollback handled by storage transaction
+            import traceback
 
-        # Clear input only after successful save
+            traceback.print_exc()
+            # Clear pending analysis state but preserve user input
+            self._last_analysis_result = None
+            self._result_panel.show_error(
+                f"Failed to save requirement and embedding atomically:\n{e}"
+            )
+            self._status_label.setText("Failed to save requirement")
+            return
+
+        # Clear input and pending state only after successful save
         self._requirement_input.clear()
         self._pending_text = ""
+        self._last_analysis_result = None
 
         # Refresh the display
         try:
@@ -288,7 +415,15 @@ class RequirementsPage(QWidget):
             return
 
         # Success - show result
-        self._result_panel.show_no_exact_duplicate_result(result)
+        self._result_panel.show_no_exact_duplicate_result(
+            AnalysisResult(
+                result_type=AnalysisResultType.NO_EXACT_DUPLICATE,
+                analysis_scope="exact_match_and_semantic",
+                matching_requirements=(),
+                explanation=f"Requirement {requirement.id} added successfully.",
+                admission_recommendation=AdmissionRecommendation.NO_BLOCKING_FINDINGS,
+            )
+        )
         self._status_label.setText(f"Added requirement {requirement.id}")
         self.requirement_added.emit(requirement.id)
 
@@ -297,6 +432,8 @@ class RequirementsPage(QWidget):
         self._requirement_input.setPlainText(self._pending_text)
         self._requirement_input.setFocus()
         self._result_panel.setVisible(False)
+        # Clear analysis result since text is being edited
+        self._last_analysis_result = None
         self._status_label.setText(f"Editing requirement ({len(self._pending_text)} characters)")
 
     def _on_discard_requested(self) -> None:
@@ -304,6 +441,8 @@ class RequirementsPage(QWidget):
         self._pending_text = ""
         self._requirement_input.clear()
         self._result_panel.setVisible(False)
+        # Clear analysis result on discard
+        self._last_analysis_result = None
         self._status_label.setText("Ready")
 
     def _refresh_requirements_list(self) -> None:

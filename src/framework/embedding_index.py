@@ -301,3 +301,63 @@ class EmbeddingIndex:
         self._matrix = None
         self._requirement_ids = []
         self.build()
+
+    def get_all_embeddings(self) -> list[tuple[str, str, list[float]]]:
+        """Get all embeddings with requirement IDs and texts for semantic analysis.
+
+        Returns:
+            List of (requirement_id, original_text, embedding_vector) tuples.
+
+        Raises:
+            EmbeddingIndexError: If index not built.
+        """
+        if not self._is_built:
+            raise EmbeddingIndexError("Index not built. Call build() first.")
+
+        if self.size == 0:
+            return []
+
+        # Get texts from storage
+        # We need to fetch the original texts for each requirement ID
+        requirements = self._storage.get_requirements()
+        req_text_map = {req.id: req.text for req in requirements}
+
+        results = []
+        matrix = self.get_matrix()
+        for i, req_id in enumerate(self._requirement_ids):
+            text = req_text_map.get(req_id, "")
+            embedding = matrix[i].tolist()
+            results.append((req_id, text, embedding))
+
+        return results
+
+    def verify_ids_match_repository(self) -> None:
+        """Verify that the index requirement IDs match the current repository.
+
+        Compares the requirement IDs in the index against the current
+        requirements in storage. Raises an error if there's a mismatch.
+
+        Raises:
+            EmbeddingIndexError: If index not built or IDs don't match.
+        """
+        if not self._is_built:
+            raise EmbeddingIndexError("Index not built. Call build() first.")
+
+        # Get current requirement IDs from storage
+        current_requirements = self._storage.get_requirements()
+        current_ids = {req.id for req in current_requirements}
+        index_ids = set(self._requirement_ids)
+
+        if current_ids != index_ids:
+            missing_in_index = current_ids - index_ids
+            extra_in_index = index_ids - current_ids
+            details = []
+            if missing_in_index:
+                details.append(f"missing in index: {sorted(missing_in_index)}")
+            if extra_in_index:
+                details.append(f"extra in index: {sorted(extra_in_index)}")
+            raise EmbeddingIndexError(
+                f"Ranked index IDs do not match repository IDs. "
+                f"Repository has {len(current_ids)} requirements, index has {len(index_ids)}. "
+                f"{'; '.join(details)}"
+            )

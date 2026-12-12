@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Final
 
+import numpy as np
+
 from framework.embedding import (
     encode_batch,
     get_embedding_dimension,
@@ -633,3 +635,67 @@ class EmbeddingCacheManager:
         """
         inspector = EmbeddingCacheInspector(self._storage)
         return inspector.get_invalid_requirement_ids()
+
+    def save_requirement_embedding(
+        self,
+        requirement_id: str,
+        requirement_text: str,
+        embedding: np.ndarray,
+    ) -> None:
+        """Save embedding for a newly added requirement atomically.
+
+        This method encodes and saves the embedding for a requirement that was
+        just added to the database. It uses the same text hash for encoding
+        and persistence to ensure atomicity.
+
+        Args:
+            requirement_id: The requirement identifier.
+            requirement_text: The requirement text (used for hash verification).
+            embedding: The pre-computed embedding vector.
+
+        Raises:
+            EmbeddingCacheSynchronizerError: If saving fails.
+            DatabaseError: If database access fails.
+        """
+        import hashlib
+
+        from framework.embedding import (
+            get_model_name,
+            get_model_revision,
+        )
+
+        # Validate embedding
+        if embedding.shape[0] != get_embedding_dimension():
+            raise EmbeddingCacheSynchronizerError(
+                f"Embedding dimension {embedding.shape[0]} does not match expected "
+                f"{get_embedding_dimension()}"
+            )
+        if embedding.dtype != np.float32:
+            raise EmbeddingCacheSynchronizerError(
+                f"Expected float32 embedding, got {embedding.dtype}"
+            )
+        if not np.isfinite(embedding).all():
+            raise EmbeddingCacheSynchronizerError("Embedding contains non-finite values")
+        norm = np.linalg.norm(embedding)
+        if not np.isclose(norm, 1.0, rtol=1e-5):
+            raise EmbeddingCacheSynchronizerError(f"Embedding is not unit length (norm={norm:.6f})")
+
+        # Compute text hash
+        text_hash = hashlib.sha256(requirement_text.encode("utf-8")).hexdigest()
+
+        # Save to storage
+        try:
+            self._storage.save_embedding(
+                requirement_id=requirement_id,
+                model_name=get_model_name(),
+                model_revision=get_model_revision(),
+                embedding=embedding,
+                expected_text_hash=text_hash,
+            )
+        except Exception as e:
+            raise EmbeddingCacheSynchronizerError(
+                f"Failed to save embedding for requirement {requirement_id}: {e}"
+            ) from e
+
+        # Invalidate cache so it will be refreshed on next access
+        self.invalidate()

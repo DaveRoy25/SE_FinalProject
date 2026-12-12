@@ -788,6 +788,92 @@ class ProjectStorage:
         except sqlite3.Error as e:
             raise DatabaseError(f"Failed to save embedding: {e}") from e
 
+    def save_requirement_and_embedding(
+        self,
+        requirement: Requirement,
+        model_name: str,
+        model_revision: str,
+        embedding: np.ndarray,
+    ) -> None:
+        """Save a requirement and its embedding atomically in a single transaction.
+
+        This method ensures that both the requirement and its embedding are persisted
+        together, with rollback on any failure. The embedding is validated before
+        the transaction begins.
+
+        Args:
+            requirement: The Requirement to persist.
+            model_name: Name of the embedding model.
+            model_revision: Exact model revision/commit hash.
+            embedding: Normalized float32 embedding vector.
+
+        Raises:
+            DatabaseError: If requirement already exists, embedding is invalid,
+                or save fails.
+        """
+        # Validate embedding first (can be done outside transaction)
+        self._validate_embedding(embedding)
+
+        # Serialize embedding to bytes as little-endian float32 (explicit byte order)
+        embedding_bytes = embedding.astype("<f4", copy=False).tobytes()
+
+        # Get preprocessing version from embedding module
+        from framework.embedding import get_preprocessing_version
+
+        preprocessing_version = get_preprocessing_version()
+
+        # Compute text hash for the requirement
+        text_hash = self._compute_text_hash(requirement.text)
+
+        try:
+            with self._get_connection() as conn:
+                # Use BEGIN IMMEDIATE to lock the database for this transaction
+                conn.execute("BEGIN IMMEDIATE TRANSACTION")
+
+                try:
+                    # Insert the requirement
+                    conn.execute(
+                        "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
+                        (requirement.id, requirement.text, requirement.created_at.isoformat()),
+                    )
+
+                    # Insert the embedding
+                    conn.execute(
+                        """
+                        INSERT INTO requirement_embeddings
+                        (requirement_id, model_name, model_revision, text_hash,
+                         dimension, embedding_blob, preprocessing_version, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            requirement.id,
+                            model_name,
+                            model_revision,
+                            text_hash,
+                            get_embedding_dimension(),
+                            embedding_bytes,
+                            preprocessing_version,
+                            datetime.now().isoformat(),
+                        ),
+                    )
+
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+        except sqlite3.IntegrityError as e:
+            # Check if this is a duplicate requirement ID error vs a trigger abort
+            error_msg = str(e).lower()
+            if "already exists" in error_msg or "unique constraint failed" in error_msg:
+                if "requirements" in error_msg or "requirement_id" in error_msg:
+                    raise DatabaseError(
+                        f"Requirement with ID {requirement.id} already exists"
+                    ) from e
+            # Re-raise other integrity errors (e.g., trigger aborts) with original message
+            raise DatabaseError(f"Database integrity error: {e}") from e
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Failed to save requirement and embedding: {e}") from e
+
     def get_embedding(self, requirement_id: str) -> tuple[np.ndarray, str, str, str, int] | None:
         """Get the embedding for a requirement.
 

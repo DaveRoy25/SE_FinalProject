@@ -2417,3 +2417,227 @@ class TestEmbeddingStorage:
 
         # But application layer should treat this as incompatible
         # (This is tested at the embedding_index level)
+
+    # =========================================================================
+    # Regression tests for requirement approval and persistence fix
+    # =========================================================================
+
+    def test_save_requirement_and_embedding_atomic_transaction(self, tmp_path: Path) -> None:
+        """save_requirement_and_embedding saves both atomically in a single transaction."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        from datetime import datetime
+
+        from framework.models.requirements import Requirement
+
+        requirement = Requirement(id="REQ-0001", text="Test requirement", created_at=datetime.now())
+        embedding = self._create_valid_embedding()
+
+        # Save atomically
+        storage.save_requirement_and_embedding(
+            requirement=requirement,
+            model_name="sentence-transformers/all-MiniLM-L6-v2",
+            model_revision="abc123",
+            embedding=embedding,
+        )
+
+        # Verify both saved
+        req = storage.get_requirement_by_id("REQ-0001")
+        assert req is not None
+        assert req.text == "Test requirement"
+
+        emb_result = storage.get_embedding("REQ-0001")
+        assert emb_result is not None
+        retrieved_embedding, model_name, model_revision, text_hash, preprocessing_version = (
+            emb_result
+        )
+        assert np.allclose(retrieved_embedding, embedding)
+        assert model_name == "sentence-transformers/all-MiniLM-L6-v2"
+        assert model_revision == "abc123"
+        assert preprocessing_version == 1
+
+    def test_save_requirement_and_embedding_rollback_on_embedding_failure(
+        self, tmp_path: Path
+    ) -> None:
+        """save_requirement_and_embedding rolls back requirement if embedding save fails."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        from datetime import datetime
+
+        from framework.models.requirements import Requirement
+
+        requirement = Requirement(id="REQ-0001", text="Test requirement", created_at=datetime.now())
+        # Invalid embedding (wrong dimension) should cause rollback
+        embedding = np.random.randn(100).astype(np.float32)
+        embedding = embedding / np.linalg.norm(embedding)
+
+        # Should raise DatabaseError and rollback
+        with pytest.raises(DatabaseError, match="Expected embedding dimension"):
+            storage.save_requirement_and_embedding(
+                requirement=requirement,
+                model_name="sentence-transformers/all-MiniLM-L6-v2",
+                model_revision="abc123",
+                embedding=embedding,
+            )
+
+        # Verify requirement was NOT saved (rolled back)
+        req = storage.get_requirement_by_id("REQ-0001")
+        assert req is None
+
+        # Verify embedding was NOT saved
+        emb_result = storage.get_embedding("REQ-0001")
+        assert emb_result is None
+
+    def test_save_requirement_and_embedding_rollback_on_duplicate_id(self, tmp_path: Path) -> None:
+        """save_requirement_and_embedding rolls back if requirement ID already exists."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        from datetime import datetime
+
+        from framework.models.requirements import Requirement
+
+        # Pre-add a requirement with the same ID
+        storage.add_requirement(Requirement(id="REQ-0001", text="Existing requirement"))
+
+        requirement = Requirement(id="REQ-0001", text="Test requirement", created_at=datetime.now())
+        embedding = self._create_valid_embedding()
+
+        # Should raise DatabaseError and rollback
+        with pytest.raises(DatabaseError, match="already exists"):
+            storage.save_requirement_and_embedding(
+                requirement=requirement,
+                model_name="sentence-transformers/all-MiniLM-L6-v2",
+                model_revision="abc123",
+                embedding=embedding,
+            )
+
+        # Verify original requirement still exists (not overwritten)
+        req = storage.get_requirement_by_id("REQ-0001")
+        assert req is not None
+        assert req.text == "Existing requirement"
+
+        # Verify no embedding was saved for the new requirement
+        emb_result = storage.get_embedding("REQ-0001")
+        assert emb_result is None
+
+    def test_save_requirement_and_embedding_preserves_requirement_id(self, tmp_path: Path) -> None:
+        """save_requirement_and_embedding preserves the caller-supplied requirement ID."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        from datetime import datetime
+
+        from framework.models.requirements import Requirement
+
+        # Use a specific ID
+        requirement = Requirement(id="REQ-0042", text="Test requirement", created_at=datetime.now())
+        embedding = self._create_valid_embedding()
+
+        storage.save_requirement_and_embedding(
+            requirement=requirement,
+            model_name="sentence-transformers/all-MiniLM-L6-v2",
+            model_revision="abc123",
+            embedding=embedding,
+        )
+
+        # Verify the exact ID was preserved
+        req = storage.get_requirement_by_id("REQ-0042")
+        assert req is not None
+        assert req.id == "REQ-0042"
+
+        emb_result = storage.get_embedding("REQ-0042")
+        assert emb_result is not None
+        assert emb_result[0].shape[0] == 384
+
+    def test_save_requirement_and_embedding_validates_embedding_before_transaction(
+        self, tmp_path: Path
+    ) -> None:
+        """save_requirement_and_embedding validates embedding before starting transaction."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        from datetime import datetime
+
+        from framework.models.requirements import Requirement
+
+        requirement = Requirement(id="REQ-0001", text="Test requirement", created_at=datetime.now())
+        # Invalid embedding (NaN)
+        embedding = self._create_valid_embedding()
+        embedding[0] = np.nan
+
+        # Should raise DatabaseError before any transaction starts
+        with pytest.raises(DatabaseError, match="non-finite values"):
+            storage.save_requirement_and_embedding(
+                requirement=requirement,
+                model_name="sentence-transformers/all-MiniLM-L6-v2",
+                model_revision="abc123",
+                embedding=embedding,
+            )
+
+        # Verify nothing was saved
+        req = storage.get_requirement_by_id("REQ-0001")
+        assert req is None
+        emb_result = storage.get_embedding("REQ-0001")
+        assert emb_result is None
+
+    def test_save_requirement_and_embedding_rollback_on_embedding_trigger_abort(
+        self, tmp_path: Path
+    ) -> None:
+        """Verify rollback when a trigger rejects the embedding INSERT.
+
+        This test uses a SQLite trigger that aborts the embedding INSERT after the
+        requirement INSERT, simulating a database-level constraint failure.
+        """
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        from datetime import datetime
+
+        from framework.models.requirements import Requirement
+
+        requirement = Requirement(id="REQ-0001", text="Test requirement", created_at=datetime.now())
+        embedding = self._create_valid_embedding()
+
+        # Add a trigger that aborts embedding INSERT
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("""
+                CREATE TRIGGER abort_embedding_insert
+                BEFORE INSERT ON requirement_embeddings
+                BEGIN
+                    SELECT RAISE(ABORT, 'Simulated embedding constraint failure');
+                END
+            """)
+            conn.commit()
+
+        # Should raise DatabaseError and rollback the requirement INSERT
+        with pytest.raises(DatabaseError, match="Simulated embedding constraint failure"):
+            storage.save_requirement_and_embedding(
+                requirement=requirement,
+                model_name="sentence-transformers/all-MiniLM-L6-v2",
+                model_revision="abc123",
+                embedding=embedding,
+            )
+
+        # Verify requirement was NOT saved (rolled back)
+        req = storage.get_requirement_by_id("REQ-0001")
+        assert req is None
+
+        # Verify embedding was NOT saved
+        emb_result = storage.get_embedding("REQ-0001")
+        assert emb_result is None
+
+        # Clean up trigger for other tests
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("DROP TRIGGER IF EXISTS abort_embedding_insert")
+            conn.commit()

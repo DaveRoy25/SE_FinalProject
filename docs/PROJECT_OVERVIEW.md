@@ -37,3 +37,40 @@ Keep framework correctness tests separate from academic evaluation. The latter u
 ## Development approach
 
 Nemotron via VS Code Copilot Agent is the initial implementation agent. The model used by the framework itself is a separate configurable choice. Develop incrementally, test each milestone, review changes and commit only validated work. See `DECISIONS.md`, `ARCHITECTURE.md` and `ROADMAP.md`.
+
+## Current implementation status
+
+**Completed milestones:**
+- M0 — Project foundation
+- M1.1 — Requirement and Behavior Data Models
+- M2.1 — Initial desktop GUI and requirement input
+- M2.2 — Persistent requirement repository and project management
+- M2.3 — Deterministic Requirement Consistency Analysis and GUI Foundation
+- M2.4 — Local AI and Optimized Semantic Analysis (M2.4.1–M2.4.4 semantic prototype completed)
+
+**M2.4 Semantic Prototype implemented functionality (M2.4.1–M2.4.4):**
+- Embedding service with `sentence-transformers/all-MiniLM-L6-v2` (CPU, local-files-only loading; offline inference supported, model download during setup requires internet)
+- NLI service with `cross-encoder/nli-deberta-v3-small` (CPU, local-files-only loading; offline inference supported, model download during setup requires internet)
+- Matrix-based candidate retrieval with cosine similarity ranking
+- Bidirectional NLI classification with directional argmax (E/E, C/C, N/N, mixed)
+- Embedding cache with atomic requirement+embedding persistence
+- Approval guards preventing unanalyzed/modified submissions
+- GUI integration with grouped findings display and coverage disclosure
+- Explicit softmax applied once to raw logits (deferred: raw-logit enforcement not independently verified)
+- Dynamic label mapping from model config (`id2label`); fails if mapping unavailable
+- Token limit validation (512 tokens); rejects oversized inputs
+- Batched inference with configurable batch size (16)
+
+**Known limitations (documented in ROADMAP.md):**
+- Experimental retrieval threshold (0.5) not independently validated
+- Imperfect NLI classification for independent compatible obligations and numerical contradictions
+- Numerical/technical entity analysis (deterministic constraint/scope checks) not yet integrated
+- No fine-tuning or custom models; pretrained models only
+- Offline inference supported; independent verification with networking disconnected has not been performed
+- Raw-logit enforcement deferred
+- Compatible findings collapsed; coverage visibly disclosed
+
+**Pending milestones:**
+- M2.4 Hybrid Analysis (deterministic constraint/scope checks)
+- M2.5 — Complete Requirement Resolution Workflow
+- M3+ — Test Understanding Agent, Structured Test Specification, Test Generation, Execution Engine, Reporting

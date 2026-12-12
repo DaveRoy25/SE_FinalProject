@@ -74,6 +74,28 @@ Status: the principles below were endorsed in the implementation review; detaile
 | ADR-047 | Database retrieval failures for existing requirements handled gracefully with inline error feedback. | Analysis cannot proceed without existing requirements; user informed without losing input. |
 | ADR-048 | Stale duplicate results invalidated when user manually changes input text. Edit/Discard actions never overwrite new submissions. | Prevents confusion from stale UI state. User input changes clear previous results. |
 
+## M2.4 Implementation Decisions (Semantic Prototype)
+
+| ID | Decision | Rationale / consequence |
+|---|---|---|
+| ADR-049 | Embedding model: `sentence-transformers/all-MiniLM-L6-v2` revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` with CPU inference and local-files-only loading. | Lightweight (384-dim), well-established, supports offline inference after initial download. Pinned revision ensures reproducibility. Model download during setup requires internet. |
+| ADR-050 | NLI model: `cross-encoder/nli-deberta-v3-small` revision `fa2804872c3b4bd748f38c0185cc85775361e735` with CPU inference and local-files-only loading. | Small cross-encoder suitable for CPU; bidirectional NLI enables directional argmax classification. Pinned revision ensures reproducibility. Model download during setup requires internet. |
+| ADR-051 | Explicit softmax applied exactly once to raw logits (deferred: raw-logit enforcement not independently verified); no silent fallbacks for tokenization or label mapping. | Prevents silent errors; model config `id2label` read dynamically; fails fast if mapping unavailable. Raw-logit enforcement recorded as deferred. |
+| ADR-052 | Token limit validation (512 tokens) with rejection of oversized inputs rather than silent truncation. | Silent truncation could produce apparently valid but incorrect conclusions. Explicit rejection forces user to shorten inputs. |
+| ADR-053 | Batched NLI inference with configurable batch size (16) for both E→Q and Q→E directions. | Reduces inference overhead; keeps model loaded during application runtime. |
+| ADR-054 | In-memory float32 embedding matrix with explicit row-to-requirement-ID mapping (`EmbeddingIndex`). | Matrix-vector multiplication for efficient cosine similarity ranking; deterministic tie-breaking by requirement ID. |
+| ADR-055 | Embedding cache with model/revision/preprocessing version tracking; rejects incompatible versions. | Prevents mixing embeddings from different model versions or preprocessing pipelines. Cache invalidated on requirement changes. |
+| ADR-056 | Atomic requirement + embedding persistence via `RequirementManager.add_requirement_with_embedding()` using single transaction. | Ensures requirement and its embedding are always consistent; no orphaned embeddings or requirements without embeddings. |
+| ADR-057 | Bidirectional NLI classification with directional argmax: E/E→DUPLICATE, C/C→CONFLICT, N/N→COMPATIBLE, mixed→UNCERTAIN. | Simple, auditable rule set based on experimental evaluation. No calibrated confidence thresholds. |
+| ADR-058 | Findings sorted by blocking priority: CONFLICT > DUPLICATE > UNCERTAIN > COMPATIBLE, then by similarity desc, then by requirement ID. | Ensures most critical findings presented first; deterministic ordering for reproducibility. |
+| ADR-059 | Coverage reporting: repository_size, evaluated, skipped (below threshold). | Transparent disclosure of analysis scope; skipped comparisons are not classified as compatible. |
+| ADR-060 | Admission recommendation: NO_BLOCKING_FINDINGS or REVIEW_REQUIRED based on any blocking finding (CONFLICT, DUPLICATE, UNCERTAIN). | Conservative policy: any blocking finding requires review. Exact-match shortcut remains fast path for confirmed duplicates. |
+| ADR-061 | Approval guards in GUI: successful analysis, NO_BLOCKING_FINDINGS, text unchanged, no active analysis, embedding available. | Prevents approval of unanalyzed, modified, or incomplete submissions. Embedding reused from analysis (no re-encoding). |
+| ADR-062 | Result panel displays grouped findings by relationship type with color coding: CONFLICT (red), DUPLICATE (amber), UNCERTAIN (gray), COMPATIBLE (green). COMPATIBLE findings collapsed by default. | Clear visual distinction; preserves all evaluated blocking findings; shows counts, IDs, original text, method, evidence. Coverage visibly disclosed. |
+| ADR-063 | Similarity threshold of 0.5 is an experimental configuration value, not a production guarantee. | Retrieval recall for labeled duplicate/conflict pairs not independently validated. Threshold subject to change based on evaluation. |
+| ADR-064 | Numerical/technical entity analysis (deterministic constraint/scope checks) designed but not implemented in semantic prototype. | Deferred to M2.4 Hybrid Analysis stage. Current prototype relies solely on bidirectional NLI. |
+| ADR-065 | Offline inference supported; model download during setup requires internet. Independent verification with networking disconnected has not been performed. | Local-files-only loading ensures no runtime network dependency. Setup documentation must include model download instructions. |
+
 ## GUI design direction
 
 - Dark navy navigation sidebar (#192840) on the left with blue accent for selected items (#2B5388)
