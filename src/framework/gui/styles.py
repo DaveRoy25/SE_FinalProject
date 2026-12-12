@@ -302,7 +302,7 @@ TEXT_EDIT_STYLE = f"""
 
 # Panel styles
 CONTENT_PANEL_STYLE = f"""
-    QFrame {{
+    QFrame#inputPanel, QFrame#listPanel, QFrame#resultPanel, QFrame#loadingIndicator {{
         background-color: {PANEL_BACKGROUND};
         border: 1px solid {PANEL_BORDER};
         border-radius: 8px;

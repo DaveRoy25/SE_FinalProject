@@ -50,6 +50,52 @@ Status: the principles below were endorsed in the implementation review; detaile
 | ADR-028 | Source code directory is validated for existence when set, but missing directory doesn't block project access. | User notified of missing source but can still work with requirements; supports workflows where source moves temporarily. |
 | ADR-029 | Requirements currently have persistent storage but have not yet undergone consistency analysis or approval. | Requirement consistency analysis and approval workflow are deferred to M2.3+. |
 
+## M2.3 Implementation Decisions
+
+| ID | Decision | Rationale / consequence |
+|---|---|---|
+| ADR-030 | Requirement Consistency Agent implemented as a standalone module (`src/framework/consistency.py`) with no GUI or storage dependencies. | Enables independent testing, reuse, and clear separation of concerns. Analysis logic is pure and deterministic. |
+| ADR-031 | Conservative normalization: CRLF/CR → LF, trim outer whitespace only. Preserve case, punctuation, numbers, operators, negation, internal whitespace. | Exact duplicate detection must not conflate semantically different requirements. Over-normalization would cause false positives. |
+| ADR-032 | Exact duplicate detection via deterministic normalized string equality. No hashing, embeddings, or similarity algorithms. | Simple, auditable, and sufficient for M2.3 scope. Future semantic analysis will build on this foundation. |
+| ADR-033 | Two result types in M2.3: DUPLICATE and NO_EXACT_DUPLICATE. NO_EXACT_DUPLICATE is explicitly not a full semantic COMPATIBLE verdict. | Prevents false confidence. Semantic analysis (COMPATIBLE, CONFLICT, UNCERTAIN) deferred to M2.4+. |
+| ADR-034 | Asynchronous analysis using Qt QThread + worker pattern with signals. No external async frameworks. | Lightweight, integrates with Qt event loop, all widget updates on GUI thread. Avoids unnecessary dependencies. |
+| ADR-035 | Genuine animated circular indeterminate loading indicator using custom QPainter/QTimer widget (_CircularSpinner). Draws rotating arc at 20 FPS. No artificial delays. | Real feedback for real work. Custom spinner provides genuine rotation animation unlike QProgressBar border-top-color hack. |
+| ADR-036 | Result panel with color-coded headings: amber DUPLICATE, green success, red error, amber warning. Matches application visual design. | Clear, accessible status communication. Consistent with existing GUI styling. |
+| ADR-037 | Edit action restores submitted text to input for modification and re-analysis. Discard clears pending submission. | Supports iterative requirement refinement without losing user input. No modification of stored requirements. |
+| ADR-038 | Overlapping submissions prevented by disabling input controls during analysis. Stale results cannot affect different project. | Prevents race conditions and project isolation violations. Simple and effective. |
+| ADR-039 | Analysis failures display in result panel (not QMessageBox), preserving input for retry. | Consistent error presentation. User can edit and re-analyze without re-typing. |
+| ADR-040 | Thread cleanup in widget closeEvent with quit/wait. Worker and thread deleted via deleteLater. Analysis-active state kept True until cleanup complete. | Prevents resource leaks and crashes on application shutdown. Worker deletion correctly coordinated with thread lifecycle. |
+| ADR-041 | Link to REQUIREMENT_CONSISTENCY_AGENT.md from ROADMAP.md without duplicating mathematical content. | Single source of truth for technical design. Roadmap records implementation status and decisions. |
+| ADR-042 | GUI components modularized: AnalysisWorker → analysis_worker.py, ResultPanel/LoadingIndicator → analysis_widgets.py. | Separation of concerns. RequirementsPage coordinates workflow; widgets are reusable. |
+| ADR-043 | CONTENT_PANEL_STYLE scoped to panel widgets via object names (#inputPanel, #listPanel, #resultPanel, #loadingIndicator). | Fixes unwanted label borders caused by broad QFrame selector affecting descendant QLabels. |
+| ADR-044 | Project closure/switching and application shutdown prevented during active analysis (including cleanup phase) via MainWindow checks. | Prevents thread destruction while running, stale results persisting to wrong project, and unsafe shutdown. |
+| ADR-045 | Successful save with failed display refresh shows amber "Warning" heading (not red "Analysis Failed"). | Correctly distinguishes failure types. User sees that requirement was saved. |
+| ADR-046 | User-provided requirement text HTML-escaped before insertion into rich-text labels. | Prevents HTML injection and ensures literal display of text containing <, >, &, etc. |
+| ADR-047 | Database retrieval failures for existing requirements handled gracefully with inline error feedback. | Analysis cannot proceed without existing requirements; user informed without losing input. |
+| ADR-048 | Stale duplicate results invalidated when user manually changes input text. Edit/Discard actions never overwrite new submissions. | Prevents confusion from stale UI state. User input changes clear previous results. |
+
+## M2.4 Implementation Decisions (Semantic Prototype)
+
+| ID | Decision | Rationale / consequence |
+|---|---|---|
+| ADR-049 | Embedding model: `sentence-transformers/all-MiniLM-L6-v2` revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` with CPU inference and local-files-only loading. | Lightweight (384-dim), well-established, supports offline inference after initial download. Pinned revision ensures reproducibility. Model download during setup requires internet. |
+| ADR-050 | NLI model: `cross-encoder/nli-deberta-v3-small` revision `fa2804872c3b4bd748f38c0185cc85775361e735` with CPU inference and local-files-only loading. | Small cross-encoder suitable for CPU; bidirectional NLI enables directional argmax classification. Pinned revision ensures reproducibility. Model download during setup requires internet. |
+| ADR-051 | Explicit softmax applied exactly once to raw logits (deferred: raw-logit enforcement not independently verified); no silent fallbacks for tokenization or label mapping. | Prevents silent errors; model config `id2label` read dynamically; fails fast if mapping unavailable. Raw-logit enforcement recorded as deferred. |
+| ADR-052 | Token limit validation (512 tokens) with rejection of oversized inputs rather than silent truncation. | Silent truncation could produce apparently valid but incorrect conclusions. Explicit rejection forces user to shorten inputs. |
+| ADR-053 | Batched NLI inference with configurable batch size (16) for both E→Q and Q→E directions. | Reduces inference overhead; keeps model loaded during application runtime. |
+| ADR-054 | In-memory float32 embedding matrix with explicit row-to-requirement-ID mapping (`EmbeddingIndex`). | Matrix-vector multiplication for efficient cosine similarity ranking; deterministic tie-breaking by requirement ID. |
+| ADR-055 | Embedding cache with model/revision/preprocessing version tracking; rejects incompatible versions. | Prevents mixing embeddings from different model versions or preprocessing pipelines. Cache invalidated on requirement changes. |
+| ADR-056 | Atomic requirement + embedding persistence via `RequirementManager.add_requirement_with_embedding()` using single transaction. | Ensures requirement and its embedding are always consistent; no orphaned embeddings or requirements without embeddings. |
+| ADR-057 | Bidirectional NLI classification with directional argmax: E/E→DUPLICATE, C/C→CONFLICT, N/N→COMPATIBLE, mixed→UNCERTAIN. | Simple, auditable rule set based on experimental evaluation. No calibrated confidence thresholds. |
+| ADR-058 | Findings sorted by blocking priority: CONFLICT > DUPLICATE > UNCERTAIN > COMPATIBLE, then by similarity desc, then by requirement ID. | Ensures most critical findings presented first; deterministic ordering for reproducibility. |
+| ADR-059 | Coverage reporting: repository_size, evaluated, skipped (below threshold). | Transparent disclosure of analysis scope; skipped comparisons are not classified as compatible. |
+| ADR-060 | Admission recommendation: NO_BLOCKING_FINDINGS or REVIEW_REQUIRED based on any blocking finding (CONFLICT, DUPLICATE, UNCERTAIN). | Conservative policy: any blocking finding requires review. Exact-match shortcut remains fast path for confirmed duplicates. |
+| ADR-061 | Approval guards in GUI: successful analysis, NO_BLOCKING_FINDINGS, text unchanged, no active analysis, embedding available. | Prevents approval of unanalyzed, modified, or incomplete submissions. Embedding reused from analysis (no re-encoding). |
+| ADR-062 | Result panel displays grouped findings by relationship type with color coding: CONFLICT (red), DUPLICATE (amber), UNCERTAIN (gray), COMPATIBLE (green). COMPATIBLE findings collapsed by default. | Clear visual distinction; preserves all evaluated blocking findings; shows counts, IDs, original text, method, evidence. Coverage visibly disclosed. |
+| ADR-063 | Similarity threshold of 0.5 is an experimental configuration value, not a production guarantee. | Retrieval recall for labeled duplicate/conflict pairs not independently validated. Threshold subject to change based on evaluation. |
+| ADR-064 | Numerical/technical entity analysis (deterministic constraint/scope checks) designed but not implemented in semantic prototype. | Deferred to M2.4 Hybrid Analysis stage. Current prototype relies solely on bidirectional NLI. |
+| ADR-065 | Offline inference supported; model download during setup requires internet. Independent verification with networking disconnected has not been performed. | Local-files-only loading ensures no runtime network dependency. Setup documentation must include model download instructions. |
+
 ## GUI design direction
 
 - Dark navy navigation sidebar (#192840) on the left with blue accent for selected items (#2B5388)

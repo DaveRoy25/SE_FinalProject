@@ -1,6 +1,14 @@
 # Implementation roadmap
 
-**Current milestone: M2.2 — Project management and persistent requirement storage (implemented, verified and approved).** Status: M0, M1.1, M2.1 and M2.2 have been implemented, verified and approved. The desktop application includes a reusable main window, sidebar navigation, a dedicated Requirements page, a Welcome screen for project management, and persistent SQLite-based requirement storage per project. The next milestone is M2.3 — Syntactic comparison and duplicate detection, pending explicit authorization. Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
+**Current milestone: M2.4 — Local AI and Optimized Semantic Analysis (M2.4.1–M2.4.4 semantic prototype completed; Hybrid Analysis pending).**
+
+M0, M1.1, M2.1, M2.2, M2.3 and M2.4 (semantic prototype: M2.4.1–M2.4.4) have been implemented, verified and approved. The desktop application includes persistent SQLite-based project management, a Requirement Consistency Agent with exact duplicate detection and bidirectional NLI semantic analysis, asynchronous analysis, an animated loading indicator and interactive result presentation.
+
+The semantic prototype implements matrix-based candidate retrieval, bidirectional NLI classification with directional argmax, embedding reuse, atomic persistence with approval guards, and full GUI integration. Known limitations: experimental retrieval threshold (0.5), imperfect NLI classification, numerical/technical entity analysis not yet integrated, offline inference supported but not independently verified with networking disconnected, raw-logit enforcement deferred, compatible findings collapsed with visible coverage disclosure.
+
+M2.4 Hybrid Analysis (deterministic constraint/scope checks) and M2.5 Requirement Resolution Workflow remain pending explicit implementation authorization. Refer to `docs/REQUIREMENT_CONSISTENCY_AGENT.md` for the technical design.
+
+Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
 
 ## M0 — Project foundation
 
@@ -362,6 +370,283 @@ At the end of this milestone, a user should be able to:
 - [x] pip check passing
 - [x] Human review and milestone approval
 
+## M2.3 — Deterministic Requirement Consistency Analysis and GUI Foundation
+
+**Status: implemented, verified and approved.**
+
+### Scope implemented
+
+**Requirement Consistency Agent** (`src/framework/consistency.py`):
+- Conservative normalization for exact duplicate comparison:
+  - Normalize CRLF and CR line endings to LF
+  - Trim leading and trailing whitespace
+  - Preserve capitalization, punctuation, numerical values, operators, negation, and internal whitespace
+- Exact duplicate detection via deterministic normalized string comparison
+- Structured analysis result types:
+  - `AnalysisResultType.DUPLICATE` — exact duplicate found
+  - `AnalysisResultType.NO_EXACT_DUPLICATE` — no exact duplicate (semantic analysis not yet enabled)
+- `AnalysisResult` dataclass with result type, analysis scope, matching requirements, and explanation
+- `MatchingRequirement` dataclass with requirement ID and original text
+- No ML dependencies, embeddings, or semantic analysis at this stage
+
+**GUI Integration** (modularized):
+- `src/framework/gui/analysis_worker.py` — `AnalysisWorker` for background analysis
+- `src/framework/gui/analysis_widgets.py` — `ResultPanel` and `LoadingIndicator` widgets
+- `src/framework/gui/requirements_page.py` — Coordinates submission workflow and requirements list
+- Asynchronous analysis workflow using Qt QThread and worker pattern
+- Genuine animated circular indeterminate loading indicator with "Analyzing requirement..." text
+- Result panel with color-coded feedback:
+  - Yellow/amber DUPLICATE heading with matching requirement IDs and text
+  - Green "Requirement Added" confirmation for NO_EXACT_DUPLICATE
+  - Red error display for analysis/persistence failures
+  - Amber warning for successful save with failed display refresh
+- Edit and Discard actions for duplicate results:
+  - Edit restores submitted text to input for modification and re-analysis
+  - Discard clears pending submission without modifying stored requirements
+- Prevention of overlapping submissions during active analysis
+- Safe thread lifecycle management with cleanup on widget close and application shutdown
+- Project closure/switching prevented during active analysis
+- All Qt widget updates on GUI thread via signals
+- HTML escaping for user-provided requirement text in rich-text labels
+
+**Tests**:
+- `tests/test_consistency.py` — 26 focused tests covering:
+  - Normalization (CRLF/CR/LF, whitespace trimming, preservation of case/punctuation/numbers/negation/operators)
+  - Exact duplicate detection (identical text, whitespace differences, line ending differences, case sensitivity, negation, wording differences, multiple matches, empty repository)
+  - Analysis result structure (DUPLICATE and NO_EXACT_DUPLICATE)
+  - Project isolation
+  - Successful persistence after no-match
+- `tests/test_gui_integration.py` — Updated integration tests for async workflow:
+  - Failed persistence preserves input with inline error feedback
+  - Successful save with failed refresh shows warning (not "Analysis Failed")
+  - Project closure/switching prevented during analysis
+  - Application shutdown prevented during analysis
+
+### Acceptance criteria
+
+- [x] Conservative normalization implemented per specification
+- [x] Exact duplicate detection with deterministic comparison
+- [x] DUPLICATE result shows matching requirement IDs and original text
+- [x] NO_EXACT_DUPLICATE result confirms addition with semantic-check disclaimer
+- [x] Duplicate rejection does not consume requirement ID
+- [x] Successful persistence after NO_EXACT_DUPLICATE
+- [x] Asynchronous analysis with genuine animated loading indicator
+- [x] Edit action preserves and focuses submitted text for re-analysis
+- [x] Discard action clears pending submission
+- [x] Overlapping submissions prevented during analysis
+- [x] Analysis failures reported without losing input
+- [x] Database retrieval failures handled gracefully
+- [x] Successful save with failed refresh shows appropriate warning (not "Analysis Failed")
+- [x] Requirement text displayed literally (HTML-escaped)
+- [x] Project closure/switching prevented during active analysis
+- [x] Safe application shutdown during analysis
+- [x] All new tests pass (26 consistency + updated integration tests)
+- [x] All existing tests pass (205 total)
+- [x] Ruff linting and formatting checks pass
+- [x] pip check passes
+
+### M2.3 verification results (Python 3.12.10)
+
+- **Editable install**: Success — package installed with PySide6-Essentials 6.12.0, Pydantic 2.14.4 and dev dependencies
+- **Pytest**: 205 tests passed, 0 failed
+- **Ruff linting**: All checks passed
+- **Ruff formatting**: All files formatted
+- **pip check**: No broken requirements
+- **Application startup**: Entry point module loads successfully; GUI launches with welcome screen
+
+#### Test coverage summary for new functionality
+
+| Area | Tests |
+|------|-------|
+| Normalization | 10 tests (line endings, whitespace, case, punctuation, numbers, negation, operators, type rejection) |
+| Exact Duplicate Detection | 9 tests (identical, whitespace, line endings, case, negation, wording, multiple matches, empty repo, no match) |
+| Analysis Result Structure | 4 tests (DUPLICATE, NO_EXACT_DUPLICATE, empty repo, type rejection) |
+| Project Isolation | 1 test |
+| Successful Persistence | 1 test |
+| GUI Integration (updated) | 5 tests (failed persistence, failed refresh, duplicate rejection ID, active analysis prevention, HTML duplicate escaping) |
+| **Total new/updated tests** | **31 tests passed** |
+| **All tests (including existing)** | **205 passed, 0 failed** |
+
+#### Files created
+
+- `src/framework/consistency.py` — Requirement Consistency Agent analysis module
+- `src/framework/gui/analysis_worker.py` — AnalysisWorker for background analysis
+- `src/framework/gui/analysis_widgets.py` — ResultPanel and LoadingIndicator widgets
+- `tests/test_consistency.py` — Unit tests for consistency analysis
+
+#### Files modified
+
+- `src/framework/gui/requirements_page.py` — Modularized, coordinates workflow with new components
+- `src/framework/gui/main_window.py` — Prevents project closure/switching and app shutdown during analysis
+- `src/framework/gui/styles.py` — Scoped CONTENT_PANEL_STYLE to panel widgets (fixes label borders)
+- `tests/test_gui_integration.py` — Fixed and strengthened integration tests (5 new regression tests)
+- `tests/test_consistency.py` — Removed empty test_duplicate_does_not_consume_id
+- `docs/ROADMAP.md` — Updated M2.3 details
+- `docs/DECISIONS.md` — Updated with M2.3 decisions
+
+### M2.3 status
+
+- [x] Requirement Consistency Agent analysis module
+- [x] Conservative normalization and exact duplicate detection
+- [x] Structured analysis result types
+- [x] GUI integration with async workflow (modularized)
+- [x] Genuine animated loading indicator
+- [x] Result presentation with proper failure type distinction
+- [x] Edit and Discard actions for duplicates
+- [x] Overlapping submission prevention
+- [x] Thread lifecycle management (widget close, app shutdown, project switching)
+- [x] HTML escaping for user-provided text
+- [x] Focused test suite (26 consistency + 5 new integration tests)
+- [x] All 205 tests passing
+- [x] Ruff linting and formatting checks passing
+- [x] pip check passing
+- [x] Human review and milestone approval
+
+### M2.4 — Local AI and Optimized Semantic Analysis (Semantic Prototype Completed)
+
+**Status: implemented, verified and approved (semantic prototype).**
+
+### Scope implemented
+
+**Embedding Service** (`src/framework/embedding.py`):
+- Lazy-loading `sentence-transformers/all-MiniLM-L6-v2` with pinned revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`
+- CPU inference with local-files-only loading (offline inference supported; model download during setup requires internet)
+- Single and batch encoding with validation (dimension 384, unit-length normalization, float32)
+- Model reuse across calls; explicit unload for testing
+
+**NLI Service** (`src/framework/nli.py`):
+- Lazy-loading `cross-encoder/nli-deberta-v3-small` with pinned revision `fa2804872c3b4bd748f38c0185cc85775361e735`
+- CPU inference with local-files-only loading (offline inference supported; model download during setup requires internet)
+- Explicit softmax applied once to raw logits (deferred: raw-logit enforcement not independently verified)
+- Dynamic label mapping from model config (`id2label`); fails if mapping unavailable
+- Token limit validation (512 tokens); rejects oversized inputs
+- Batched inference with configurable batch size (16)
+- Single and batch prediction with full validation
+
+**Embedding Index** (`src/framework/embedding_index.py`):
+- In-memory float32 embedding matrix with explicit row-to-requirement-ID mapping
+- Builds from persistent storage; validates preprocessing version compatibility
+- Matrix-vector multiplication for cosine similarity ranking
+- Deterministic tie-breaking by requirement ID
+- Coverage tracking (repository size, evaluated, skipped)
+
+**Embedding Cache** (`src/framework/embedding_cache.py`):
+- Persistent SQLite embedding cache with model/revision/preprocessing version tracking
+- Atomic requirement + embedding persistence via `RequirementManager.add_requirement_with_embedding()`
+- Cache invalidation on requirement changes; rebuild on project open
+
+**Semantic Consistency Analysis** (`src/framework/consistency.py`):
+- Bidirectional NLI classification with directional argmax:
+  - E/E (entailment both directions) → DUPLICATE
+  - C/C (contradiction both directions) → CONFLICT
+  - N/N (neutral both directions) → COMPATIBLE
+  - All mixed combinations → UNCERTAIN
+- `analyze_requirement_semantic()` with pre-ranked candidates from `EmbeddingIndex`
+- Batched NLI inference using `predict_nli_batch()` for both directions
+- Findings sorted by blocking priority (CONFLICT > DUPLICATE > UNCERTAIN > COMPATIBLE)
+- Coverage reporting: repository_size, evaluated, skipped
+- Admission recommendation: NO_BLOCKING_FINDINGS or REVIEW_REQUIRED
+
+**GUI Integration** (`src/framework/gui/requirements_page.py`, `analysis_worker.py`, `analysis_widgets.py`):
+- Full semantic analysis workflow integrated into existing async Qt worker pattern
+- Approval guards: successful analysis, NO_BLOCKING_FINDINGS, text unchanged, no active analysis, embedding available
+- Embedding reuse: approval reuses embedding from analysis result (no re-encoding)
+- Atomic persistence: requirement + embedding saved in single transaction
+- Result panel displays grouped findings (CONFLICT red, DUPLICATE amber, UNCERTAIN gray, COMPATIBLE green)
+- Edit/Discard actions for all blocking findings
+- Coverage and scope disclosure in result explanations
+
+**Tests**:
+- `tests/test_consistency_semantic.py` — 13 tests covering:
+  - Exact duplicate detection before semantic analysis
+  - All four directional argmax classification rules (E/E, C/C, N/N, mixed)
+  - Multiple findings sorted by priority
+  - Similarity threshold filtering
+  - Empty repository and no candidates above threshold
+  - Both directional NLI scores preserved in findings
+  - Coverage reporting (repository_size, evaluated, skipped)
+- `tests/test_embedding.py` — 25 tests for embedding service validation and mocked encoding
+- `tests/test_nli.py` — 24 tests for NLI service validation and mocked prediction
+- `tests/test_embedding_index.py` — 18 tests for matrix building, ranking, validation
+- `tests/test_embedding_cache.py` — 12 tests for cache persistence and invalidation
+- `tests/test_gui_integration.py` — Updated integration tests:
+  - Approval uses embedding from analysis result (no re-encoding)
+  - Approval guard rejects exact duplicate
+  - Approval guard rejects blocking findings
+  - Approval guard rejects modified text
+  - Approval guard rejects missing embedding
+  - Successful save with failed refresh shows warning
+
+### Known Limitations
+
+1. **Experimental retrieval threshold**: The similarity threshold of 0.5 is an experimental configuration value, not a production guarantee. Retrieval recall for labeled duplicate/conflict pairs has not been independently validated.
+
+2. **Imperfect NLI classification**: The `cross-encoder/nli-deberta-v3-small` model struggles with:
+   - Independent compatible obligations (often classified as UNCERTAIN)
+   - Numerical/conditional contradictions (may miss T < 100ms vs T > 200ms conflicts)
+   - Scope and unit extraction (not yet integrated)
+
+3. **Numerical/technical entity analysis not integrated**: Targeted deterministic constraint and scope checks (Section 6 of REQUIREMENT_CONSISTENCY_AGENT.md) are designed but not yet implemented. The current prototype relies solely on bidirectional NLI.
+
+4. **No fine-tuning or custom models**: Uses pretrained models only. Fine-tuning investigation deferred to M2.6 pending evaluation results.
+
+5. **Offline inference supported**: Model download during setup requires internet; inference uses local-files-only loading. Independent verification with networking disconnected has not been performed.
+
+6. **Raw-logit enforcement deferred**: Explicit softmax applied once to raw logits is implemented but not independently verified; recorded as deferred.
+
+7. **Compatible findings collapsed**: COMPATIBLE findings are grouped and summarized in the result panel; individual findings are not expanded by default. Coverage (repository_size, evaluated, skipped) is visibly disclosed in result explanations.
+
+### Acceptance criteria
+
+- [x] Embedding service with lazy loading, validation, and model reuse
+- [x] NLI service with bidirectional inference, explicit softmax, dynamic label mapping
+- [x] Embedding index with matrix-vector similarity ranking and coverage tracking
+- [x] Embedding cache with persistent storage and atomic requirement+embedding persistence
+- [x] Bidirectional NLI classification with directional argmax (E/E, C/C, N/N, mixed)
+- [x] Batched NLI inference for both directions
+- [x] Findings sorted by blocking priority with coverage reporting
+- [x] Admission recommendation (NO_BLOCKING_FINDINGS / REVIEW_REQUIRED)
+- [x] GUI integration with approval guards and embedding reuse
+- [x] Atomic persistence of requirement + embedding
+- [x] Result panel with grouped findings by relationship type
+- [x] All new semantic analysis and integration tests pass
+- [x] All existing tests pass
+- [x] Ruff linting and formatting checks pass
+- [x] pip check passes
+
+### M2.4 verification results (Python 3.12.10)
+
+- **Editable install**: Success — package installed with PySide6-Essentials 6.12.1, Pydantic 2.14.4, sentence-transformers 6.3.0, NumPy 2.5.5 and dev dependencies (pytest 9.2.0, Ruff 0.17.6)
+- **Pytest**: 447 software tests passed, 0 failed (these are framework correctness tests, distinct from semantic classification accuracy evaluation)
+- **Ruff linting**: All checks passed
+- **Ruff formatting**: All files formatted
+- **pip check**: No broken requirements
+- **Application startup**: Entry point module loads successfully; GUI launches with welcome screen
+- **Manual acceptance tests**: Semantic analysis workflow verified end-to-end
+
+#### Files created
+
+- `src/framework/embedding.py` — Embedding model service
+- `src/framework/nli.py` — NLI model service
+- `src/framework/embedding_index.py` — In-memory embedding matrix and similarity ranking
+- `src/framework/embedding_cache.py` — Persistent embedding cache with atomic persistence
+- `tests/test_consistency_semantic.py` — Semantic analysis tests
+- `tests/test_embedding.py` — Embedding service tests
+- `tests/test_nli.py` — NLI service tests
+- `tests/test_embedding_index.py` — Embedding index tests
+- `tests/test_embedding_cache.py` — Embedding cache tests
+
+#### Files modified
+
+- `src/framework/consistency.py` — Added semantic analysis functions and data classes
+- `src/framework/requirements_manager.py` — Added `add_requirement_with_embedding()` for atomic persistence
+- `src/framework/gui/requirements_page.py` — Integrated semantic analysis workflow and approval guards
+- `src/framework/gui/analysis_worker.py` — Updated worker for semantic analysis
+- `src/framework/gui/analysis_widgets.py` — Updated result panel for grouped findings
+- `src/framework/storage.py` — Added embedding persistence methods
+- `docs/ROADMAP.md` — Updated with M2.4 semantic prototype details
+- `docs/DECISIONS.md` — Updated with M2.4 implementation decisions
+
 ## Revised milestone order
 
 The project developers have decided to change the development order from horizontal infrastructure-first development to incremental, feature-oriented development following the actual data flow of the application.
@@ -381,14 +666,23 @@ The project developers have decided to change the development order from horizon
 
 Divided into the following steps:
 
-- M2.1 — Initial desktop GUI and requirement input
-- M2.2 — Persistent requirement repository
-- M2.3 — Syntactic comparison and duplicate detection
-- M2.4 — Semantic similarity and contradiction detection
-- M2.5 — Conflict resolution workflow
-- M2.6 — Accuracy evaluation and investigation of specialized model fine-tuning
+- M2.1 — Initial desktop GUI and requirement input (completed)
+- M2.2 — Persistent requirement repository and project management (completed)
+- M2.3 — Deterministic Requirement Consistency Analysis and GUI Foundation (completed)
+- M2.4 — Local AI and Optimized Semantic Analysis
+- M2.5 — Complete Requirement Resolution Workflow
+- M2.6 — Academic Evaluation and Optimization
 
-Research and model training may take place alongside implementation of the relevant components.
+#### M2.4 development stages
+
+- [x] M2.4.1 — Preliminary experiments with local embedding and NLI models.
+- [x] M2.4.2 — Matrix-based semantic similarity, persistent embeddings and candidate selection.
+- [x] M2.4.3 — Bidirectional NLI analysis and deterministic decision engine.
+- [x] M2.4.4 — Integration of semantic analysis into the asynchronous application workflow.
+- [ ] M2.4.5 — Hybrid Analysis: numerical constraints, unit normalization, technical entities and hybrid decision logic.
+
+M2.4.1–M2.4.4 constitute the completed semantic prototype.
+M2.4.5 remains pending implementation.
 
 ### M3 — Test Understanding Agent
 
@@ -406,7 +700,7 @@ Research and model training may take place alongside implementation of the relev
 
 ## Deferred research and product decisions
 
-Before M2.4/M2.6, investigate suitable requirement datasets and pretrained NLI/embedding models, compare baseline approaches, assess compute and licensing, and decide with the user/advisors whether fine-tuning is warranted. If authorized, train and evaluate a specialized model with separate held-out data and integrate its inference behind a stable interface. No training requirement is assumed at M0. The exact algorithms, packaging format and offline policy are deferred. **PySide6-Essentials is the selected GUI toolkit. GUI development occurs alongside functional development.**
+Before M2.4/M2.6, investigate suitable requirement datasets and pretrained NLI/embedding models, compare baseline approaches, assess compute and licensing, and decide with the user/advisors whether fine-tuning is warranted. If authorized, train and evaluate a specialized model with separate held-out data and integrate its inference behind a stable interface. No training requirement is assumed at M0.The Requirement Consistency Agent is designed to support local, offline inference after initial model acquisition. Exact model selection, algorithm parameters, model distribution and application packaging remain subject to experimental evaluation and approval. The offline policy for other AI-assisted framework components remains deferred. **PySide6-Essentials is the selected GUI toolkit. GUI development occurs alongside functional development.**
 
 ## First vertical slice (future target)
 
@@ -418,8 +712,10 @@ Inspect relevant documentation → implement only authorized scope → run tests
 
 ## Remaining non-blocking testing improvements
 
-The following testing improvements are identified but do not block M2.2 approval:
+The following non-blocking testing improvements are deferred to future milestones:
 
 - **Isolate QSettings before MainWindow construction**: Current tests patch QSettings after MainWindow instantiation. Future tests should use a fixture that provides isolated QSettings before MainWindow construction to ensure complete isolation from developer settings.
 
 - **Strengthen MainWindow-level existing database protection regression test**: The current test `test_create_existing_project_preserves_database` verifies byte-for-byte database preservation when attempting to create an existing project via CreateProjectDialog. This could be strengthened by also testing the MainWindow's `_on_project_created` error handling path directly, and by testing edge cases such as concurrent access attempts.
+
+- **Improve asynchronous analysis regression testing**: Replace timing-dependent waits with controlled worker synchronization and ensure modal dialogs are mocked throughout the relevant tests. Revisit this during M2.4 when integrating longer-running model inference.

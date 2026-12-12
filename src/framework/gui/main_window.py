@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from framework.embedding_cache import EmbeddingCacheManager
+from framework.embedding_index import EmbeddingIndex
 from framework.gui.requirements_page import RequirementsPage
 from framework.gui.sidebar import Sidebar
 from framework.gui.styles import CONTENT_BACKGROUND
@@ -32,6 +34,8 @@ class MainWindow(QMainWindow):
         self._current_project: Project | None = None
         self._current_storage: ProjectStorage | None = None
         self._current_manager: RequirementManager | None = None
+        self._embedding_cache_manager: EmbeddingCacheManager | None = None
+        self._embedding_index: EmbeddingIndex | None = None
         self._requirements_page: RequirementsPage | None = None
         self._welcome_screen: WelcomeScreen | None = None
         self._sidebar: Sidebar | None = None
@@ -63,7 +67,12 @@ class MainWindow(QMainWindow):
 
         # Main content area with stacked widget for pages
         self._content_stack = QStackedWidget()
-        self._content_stack.setStyleSheet(f"background-color: {CONTENT_BACKGROUND};")
+        self._content_stack.setObjectName("contentStack")
+        self._content_stack.setStyleSheet(f"""
+            QStackedWidget#contentStack {{
+                background-color: {CONTENT_BACKGROUND};
+            }}
+        """)
         main_layout.addWidget(self._content_stack, 1)
 
         # Create welcome screen
@@ -166,6 +175,17 @@ class MainWindow(QMainWindow):
 
     def _on_recent_project_selected(self, project_path: Path) -> None:
         """Handle recent project selection."""
+        # Prevent switching during active analysis (including cleanup phase)
+        if self._requirements_page and self._requirements_page.is_analysis_active():
+            QMessageBox.warning(
+                self,
+                "Analysis in Progress",
+                "Cannot switch projects while requirement analysis is in progress.\n"
+                "Please wait for the analysis to complete.",
+                QMessageBox.StandardButton.Ok,
+            )
+            return
+
         if not project_path.exists():
             QMessageBox.warning(
                 self,
@@ -211,13 +231,32 @@ class MainWindow(QMainWindow):
         # Create manager first - this can fail if storage is invalid
         manager = RequirementManager(storage)
 
-        # Create requirements page - this can fail if manager is invalid
-        requirements_page = RequirementsPage(manager)
+        # Create embedding cache manager for semantic analysis
+        embedding_cache_manager = EmbeddingCacheManager(storage)
+
+        # Initialize the embedding cache (synchronizes and builds index)
+        try:
+            embedding_index = embedding_cache_manager.initialize()
+        except Exception as e:
+            QMessageBox.warning(
+                self,
+                "Embedding Index Warning",
+                f"Could not build embedding index for semantic analysis:\n{e}\n\n"
+                "Exact duplicate detection will still work, but semantic analysis is disabled.",
+                QMessageBox.StandardButton.Ok,
+            )
+            embedding_cache_manager = None
+            embedding_index = None
+
+        # Create requirements page with embedding cache manager
+        requirements_page = RequirementsPage(manager, storage, embedding_cache_manager)
 
         # All initialization succeeded - now activate the project
         self._current_project = project
         self._current_storage = storage
         self._current_manager = manager
+        self._embedding_cache_manager = embedding_cache_manager
+        self._embedding_index = embedding_index
         self._requirements_page = requirements_page
         self._content_stack.addWidget(self._requirements_page)
 
@@ -304,6 +343,17 @@ class MainWindow(QMainWindow):
 
     def _on_close_project(self) -> None:
         """Handle close project action."""
+        # Prevent closing during active analysis (including cleanup phase)
+        if self._requirements_page and self._requirements_page.is_analysis_active():
+            QMessageBox.warning(
+                self,
+                "Analysis in Progress",
+                "Cannot close project while requirement analysis is in progress.\n"
+                "Please wait for the analysis to complete.",
+                QMessageBox.StandardButton.Ok,
+            )
+            return
+
         reply = QMessageBox.question(
             self,
             "Close Project",
@@ -327,6 +377,8 @@ class MainWindow(QMainWindow):
         self._current_project = None
         self._current_storage = None
         self._current_manager = None
+        self._embedding_cache_manager = None
+        self._embedding_index = None
 
         self.show_welcome_screen()
 
@@ -336,6 +388,21 @@ class MainWindow(QMainWindow):
             self._content_stack.setCurrentWidget(self._requirements_page)
             if self._sidebar:
                 self._sidebar.set_requirements_selected(True)
+
+    def closeEvent(self, event) -> None:
+        """Handle application close - ensure safe shutdown during analysis."""
+        if self._requirements_page and self._requirements_page.is_analysis_active():
+            # Prevent closing during active analysis (including cleanup phase)
+            QMessageBox.warning(
+                self,
+                "Analysis in Progress",
+                "Cannot close application while requirement analysis is in progress.\n"
+                "Please wait for the analysis to complete.",
+                QMessageBox.StandardButton.Ok,
+            )
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 def run_application() -> int:
