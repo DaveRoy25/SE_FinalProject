@@ -96,16 +96,13 @@ Simplicity must not come at the expense of correctness, reliability, security or
 - Do not introduce speculative platform abstraction layers before they are needed.
 - Do not claim compatibility has been verified on an operating system unless it has actually been tested there.
 
-## Code Quality and Validation
+### Code Quality and Validation
 
-- Follow the existing Ruff configuration in pyproject.toml.
-- After implementing changes, run `python -m ruff check --fix` and `python -m ruff format` on modified Python files before performing validation.
-- Do not manually fix formatting or import ordering when Ruff can fix them automatically.
-- Manually resolve only remaining lint violations that Ruff cannot safely fix.
-- Do not disable lint rules, add unnecessary noqa comments, or use unsafe fixes to bypass errors.
-- After corrections, run:
-  - `python -m pytest`
-  - `python -m ruff check .`
-  - `python -m ruff format --check .`
-  - `python -m pip check`
-- Avoid modifying unrelated files.
+- Focus on functional implementation and meaningful tests.
+- Follow the existing code style and keep lines within 100 characters.
+- Run relevant pytest tests after implementation.
+- Do not run Ruff or spend requests resolving linting and formatting issues.
+- Ruff validation and formatting are handled manually by the developer.
+- Report actual test results and known functional limitations.
+- Do not modify unrelated files to resolve code quality issues.
+- Do not commit unless explicitly requested.
