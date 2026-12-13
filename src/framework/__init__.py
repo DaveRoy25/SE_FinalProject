@@ -37,6 +37,19 @@ from framework.embedding_cache import (
     EmbeddingCacheSynchronizer,
     EmbeddingCacheSynchronizerError,
 )
+from framework.entity_analysis import (
+    EntityContext,
+    TechnicalEntity,
+    analyze_entity_context,
+    extract_entities,
+)
+from framework.entity_consistency import (
+    EntityBehavior,
+    EntityFinding,
+    EntityResult,
+    analyze_entity_consistency,
+    extract_behavior,
+)
 from framework.nli import (
     get_model_name as get_nli_model_name,
 )
@@ -90,4 +103,15 @@ __all__ = [
     "get_nli_model_revision",
     "is_nli_model_loaded",
     "unload_nli_model",
+    # Entity analysis
+    "TechnicalEntity",
+    "EntityContext",
+    "extract_entities",
+    "analyze_entity_context",
+    # Entity consistency
+    "EntityFinding",
+    "EntityBehavior",
+    "EntityResult",
+    "extract_behavior",
+    "analyze_entity_consistency",
 ]

@@ -284,7 +284,8 @@ class TestSemanticAnalysis:
         finding = result.semantic_findings[0]
         assert finding.requirement_id == "REQ-0001"
         assert finding.original_text == "The system shall save data."
-        assert finding.method == "bidirectional_nli"
+        # Method now reflects the hybrid analysis decision source (numerical, entity, nli, fallback)
+        assert finding.method in ("numerical", "entity", "nli", "fallback")
         assert 0.0 <= finding.similarity <= 1.0
         assert finding.explanation
         # Both directional scores preserved
