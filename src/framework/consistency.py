@@ -11,6 +11,15 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Final
 
+from framework.entity_consistency import (
+    EntityResult,
+    analyze_entity_consistency,
+)
+from framework.numerical_consistency import (
+    NumericalResult,
+    analyze_numerical,
+)
+
 
 class AnalysisResultType(Enum):
     """Classification of requirement consistency analysis results."""
@@ -39,7 +48,7 @@ class MatchingRequirement:
 
 @dataclass(frozen=True)
 class SemanticFinding:
-    """A semantic relationship finding between submitted and existing requirement."""
+    """A hybrid relationship finding between submitted and existing requirements."""
 
     requirement_id: str
     original_text: str
@@ -49,6 +58,9 @@ class SemanticFinding:
     explanation: str
     nli_scores_e_to_q: dict[str, float] | None = None
     nli_scores_q_to_e: dict[str, float] | None = None
+    numerical_result: NumericalResult | None = None
+    entity_result: EntityResult | None = None
+    nli_classification: AnalysisResultType | None = None
 
 
 @dataclass(frozen=True)
@@ -360,6 +372,9 @@ def analyze_requirement_semantic(
 ) -> AnalysisResult:
     """Perform full semantic consistency analysis using pre-ranked candidates.
 
+    Combines numerical consistency, entity consistency, and bidirectional NLI
+    classifications using hybrid decision precedence.
+
     Args:
         submitted_text: The newly submitted requirement text.
         submitted_embedding: Normalized embedding vector for the submitted text.
@@ -378,12 +393,11 @@ def analyze_requirement_semantic(
     if not isinstance(submitted_text, str):
         raise TypeError(f"Submitted text must be a string, got {type(submitted_text).__name__}")
 
+    # Import hybrid analysis functions locally to avoid circular imports
+    from framework.hybrid_analysis import combine_analyses, create_semantic_finding_from_hybrid
+
     # Stage 1: Exact duplicate detection against entire repository
-    # We need the full list of existing requirements for exact duplicate check
-    # The caller should pass all requirements for this check
-    # For now, we check against ranked candidates (which are a subset)
-    # but exact duplicate detection should be done before calling this function
-    # This function assumes exact duplicate check was already performed
+    # This function assumes exact duplicate check was already performed by caller
 
     # Stage 2: Semantic analysis using pre-ranked candidates
     # ranked_candidates already contains (req_id, text, similarity) above threshold
@@ -404,23 +418,36 @@ def analyze_requirement_semantic(
         scores_e_to_q_batch = nli_model_fn(pairs_e_to_q)
         scores_q_to_e_batch = nli_model_fn(pairs_q_to_e)
 
-        # Classify each candidate using directional argmax
+        # Classify each candidate using hybrid analysis
         for (req_id, text, similarity), scores_e_to_q, scores_q_to_e in zip(
             candidates, scores_e_to_q_batch, scores_q_to_e_batch, strict=True
         ):
-            # Create finding directly with pre-computed scores
-            relationship, explanation = _classify_directional_nli(
+            # Get NLI classification
+            nli_relationship, nli_explanation = _classify_directional_nli(
                 scores_e_to_q, scores_q_to_e, similarity
             )
-            finding = SemanticFinding(
-                requirement_id=req_id,
-                original_text=text,
-                relationship=relationship,
-                method="bidirectional_nli",
-                similarity=similarity,
-                explanation=explanation,
+
+            # Run numerical consistency analysis
+            numerical_result = analyze_numerical(text, submitted_text)
+
+            # Run entity consistency analysis
+            entity_result = analyze_entity_consistency(text, submitted_text)
+
+            # Combine using hybrid decision precedence
+            hybrid_finding = combine_analyses(
+                numerical_result=numerical_result,
+                entity_result=entity_result,
+                nli_classification=nli_relationship,
                 nli_scores_e_to_q=scores_e_to_q,
                 nli_scores_q_to_e=scores_q_to_e,
+                similarity=similarity,
+            )
+
+            # Create semantic finding from hybrid result
+            finding = create_semantic_finding_from_hybrid(
+                requirement_id=req_id,
+                original_text=text,
+                hybrid_finding=hybrid_finding,
             )
             semantic_findings.append(finding)
             evaluated += 1
