@@ -56,10 +56,17 @@ def mask_constraints(text: str, constraints: list[ExtractedConstraint] | None = 
     return text
 
 
-def compare_scope(existing: str, new: str) -> ScopeResult:
-    # Extract constraints once and reuse.
-    existing_constraints = extract_constraints(existing)
-    new_constraints = extract_constraints(new)
+def compare_scope(
+    existing: str,
+    new: str,
+    existing_constraints: list[ExtractedConstraint] | None = None,
+    new_constraints: list[ExtractedConstraint] | None = None,
+) -> ScopeResult:
+    # Extract constraints if not provided.
+    if existing_constraints is None:
+        existing_constraints = extract_constraints(existing)
+    if new_constraints is None:
+        new_constraints = extract_constraints(new)
 
     # Initially support only single-constraint requirements.
     if len(existing_constraints) != 1 or len(new_constraints) != 1:
