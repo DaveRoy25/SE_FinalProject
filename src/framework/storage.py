@@ -174,6 +174,7 @@ class ProjectStorage:
             );
 
             INSERT INTO schema_info (version) VALUES ({self.SCHEMA_VERSION});
+            INSERT INTO project_metadata (key, value) VALUES ('req_sequence', '0');
         """)
 
     def _validate_schema(self, conn: sqlite3.Connection) -> None:
@@ -354,6 +355,17 @@ class ProjectStorage:
                     )
                 """)
                 conn.execute("UPDATE schema_info SET version = 2")
+                # Initialize req_sequence to max existing requirement ID
+                cursor = conn.execute("SELECT id FROM requirements")
+                max_num = 0
+                for row in cursor.fetchall():
+                    num = self._validate_requirement_id_format(row["id"])
+                    if num > max_num:
+                        max_num = num
+                conn.execute(
+                    "INSERT INTO project_metadata (key, value) VALUES ('req_sequence', ?)",
+                    (str(max_num),),
+                )
                 conn.execute("COMMIT")
             except sqlite3.Error as e:
                 try:
@@ -383,6 +395,22 @@ class ProjectStorage:
                     ADD COLUMN preprocessing_version INTEGER NOT NULL DEFAULT 0
                 """)
                 conn.execute("UPDATE schema_info SET version = 3")
+                # Initialize req_sequence if not present (for databases created before this feature)
+                cursor = conn.execute(
+                    "SELECT value FROM project_metadata WHERE key = 'req_sequence'"
+                )
+                if cursor.fetchone() is None:
+                    # Compute max existing requirement ID
+                    cursor = conn.execute("SELECT id FROM requirements")
+                    max_num = 0
+                    for row in cursor.fetchall():
+                        num = self._validate_requirement_id_format(row["id"])
+                        if num > max_num:
+                            max_num = num
+                    conn.execute(
+                        "INSERT INTO project_metadata (key, value) VALUES ('req_sequence', ?)",
+                        (str(max_num),),
+                    )
                 conn.execute("COMMIT")
             except sqlite3.Error as e:
                 try:
@@ -429,6 +457,35 @@ class ProjectStorage:
                         f"Invalid timestamp in project metadata ({field}): {e}"
                     ) from e
 
+        # Initialize req_sequence if not present (for v3 databases created before this feature)
+        cursor = conn.execute("SELECT value FROM project_metadata WHERE key = 'req_sequence'")
+        row = cursor.fetchone()
+        if row is None:
+            # Compute max existing requirement ID
+            cursor = conn.execute("SELECT id FROM requirements")
+            max_num = 0
+            for req_row in cursor.fetchall():
+                num = self._validate_requirement_id_format(req_row["id"])
+                if num > max_num:
+                    max_num = num
+            conn.execute(
+                "INSERT INTO project_metadata (key, value) VALUES ('req_sequence', ?)",
+                (str(max_num),),
+            )
+        else:
+            # Validate counter value - must be non-negative integer
+            try:
+                counter_value = int(row["value"])
+                if counter_value < 0:
+                    raise DatabaseError(f"Malformed req_sequence value: {row['value']}")
+            except ValueError as e:
+                raise DatabaseError(f"Malformed req_sequence value: {row['value']}") from e
+
+        # Validate all existing requirement IDs for data integrity
+        cursor = conn.execute("SELECT id FROM requirements")
+        for req_row in cursor.fetchall():
+            self._validate_requirement_id_format(req_row["id"])
+
         # Always use the actual project directory (from constructor) instead of stored one
         # This handles cases where the project directory was moved
         data["project_dir"] = str(self._project.project_dir)
@@ -438,7 +495,25 @@ class ProjectStorage:
         """Save current project metadata to the database."""
         try:
             with self._get_connection() as conn:
-                conn.execute("DELETE FROM project_metadata")
+                # Read current counter from database to preserve it
+                cursor = conn.execute(
+                    "SELECT value FROM project_metadata WHERE key = 'req_sequence'"
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise DatabaseError("req_sequence counter missing from project_metadata")
+                try:
+                    req_sequence = int(row["value"])
+                except ValueError as e:
+                    raise DatabaseError(f"Malformed req_sequence value: {row['value']}") from e
+
+                # Update counter in place (preserves it)
+                conn.execute(
+                    "UPDATE project_metadata SET value = ? WHERE key = 'req_sequence'",
+                    (str(req_sequence),),
+                )
+                # Update other metadata
+                conn.execute("DELETE FROM project_metadata WHERE key != 'req_sequence'")
                 self._save_project_metadata(conn)
         except sqlite3.Error as e:
             raise DatabaseError(f"Failed to save project metadata: {e}") from e
@@ -452,14 +527,48 @@ class ProjectStorage:
         Raises:
             DatabaseError: If the requirement cannot be saved.
         """
+        # Extract numeric part from requirement ID to potentially update counter
+        req_num = self._validate_requirement_id_format(requirement.id)
+
         try:
             with self._get_connection() as conn:
-                conn.execute(
-                    "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
-                    (requirement.id, requirement.text, requirement.created_at.isoformat()),
-                )
+                conn.execute("BEGIN IMMEDIATE TRANSACTION")
+                try:
+                    conn.execute(
+                        "INSERT INTO requirements (id, text, created_at) VALUES (?, ?, ?)",
+                        (requirement.id, requirement.text, requirement.created_at.isoformat()),
+                    )
+                    # Read current counter and advance atomically
+                    cursor = conn.execute(
+                        "SELECT value FROM project_metadata WHERE key = 'req_sequence'"
+                    )
+                    row = cursor.fetchone()
+                    if row is None:
+                        raise DatabaseError("req_sequence counter missing from project_metadata")
+                    try:
+                        current_counter = int(row["value"])
+                    except ValueError as e:
+                        raise DatabaseError(f"Malformed req_sequence value: {row['value']}") from e
+
+                    new_counter = max(current_counter, req_num)
+                    conn.execute(
+                        "UPDATE project_metadata SET value = ? WHERE key = 'req_sequence'",
+                        (str(new_counter),),
+                    )
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
         except sqlite3.IntegrityError as e:
-            raise DatabaseError(f"Requirement with ID {requirement.id} already exists") from e
+            # Distinguish between duplicate requirement ID and trigger abort on counter UPDATE
+            error_msg = str(e).lower()
+            if "already exists" in error_msg or "unique constraint failed" in error_msg:
+                if "requirements" in error_msg or "requirement_id" in error_msg:
+                    raise DatabaseError(
+                        f"Requirement with ID {requirement.id} already exists"
+                    ) from e
+            # Re-raise other integrity errors (e.g., trigger aborts) with original message
+            raise DatabaseError(f"Database integrity error: {e}") from e
         except sqlite3.Error as e:
             raise DatabaseError(f"Failed to add requirement: {e}") from e
 
@@ -567,18 +676,24 @@ class ProjectStorage:
             The next number to use for REQ-XXXX format.
 
         Raises:
-            DatabaseError: If the query fails or any requirement ID is malformed.
+            DatabaseError: If the database is not open/initialized or counter is missing/malformed.
         """
+        if not self._db_path.exists():
+            raise DatabaseError(
+                f"Database not found at {self._db_path}. Use initialize() to create a new project."
+            )
         try:
             with self._get_connection() as conn:
-                # Get all requirement IDs to validate format
-                cursor = conn.execute("SELECT id FROM requirements")
-                max_num = 0
-                for row in cursor.fetchall():
-                    num = self._validate_requirement_id_format(row["id"])
-                    if num > max_num:
-                        max_num = num
-                return max_num + 1
+                cursor = conn.execute(
+                    "SELECT value FROM project_metadata WHERE key = 'req_sequence'"
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise DatabaseError("req_sequence counter missing from project_metadata")
+                try:
+                    return int(row["value"]) + 1
+                except ValueError as e:
+                    raise DatabaseError(f"Malformed req_sequence value: {row['value']}") from e
         except sqlite3.Error as e:
             raise DatabaseError(f"Failed to get next requirement number: {e}") from e
 
@@ -814,6 +929,9 @@ class ProjectStorage:
         # Validate embedding first (can be done outside transaction)
         self._validate_embedding(embedding)
 
+        # Extract numeric part from requirement ID to potentially update counter
+        req_num = self._validate_requirement_id_format(requirement.id)
+
         # Serialize embedding to bytes as little-endian float32 (explicit byte order)
         embedding_bytes = embedding.astype("<f4", copy=False).tobytes()
 
@@ -855,6 +973,24 @@ class ProjectStorage:
                             preprocessing_version,
                             datetime.now().isoformat(),
                         ),
+                    )
+
+                    # Read current counter and advance atomically
+                    cursor = conn.execute(
+                        "SELECT value FROM project_metadata WHERE key = 'req_sequence'"
+                    )
+                    row = cursor.fetchone()
+                    if row is None:
+                        raise DatabaseError("req_sequence counter missing from project_metadata")
+                    try:
+                        current_counter = int(row["value"])
+                    except ValueError as e:
+                        raise DatabaseError(f"Malformed req_sequence value: {row['value']}") from e
+
+                    new_counter = max(current_counter, req_num)
+                    conn.execute(
+                        "UPDATE project_metadata SET value = ? WHERE key = 'req_sequence'",
+                        (str(new_counter),),
                     )
 
                     conn.execute("COMMIT")
@@ -917,6 +1053,43 @@ class ProjectStorage:
                 return embedding, model_name, model_revision, text_hash, preprocessing_version
         except sqlite3.Error as e:
             raise DatabaseError(f"Failed to get embedding: {e}") from e
+
+    def delete_requirement(self, requirement_id: str) -> bool:
+        """Delete a requirement and its associated embedding atomically.
+
+        Uses a single database transaction to ensure atomicity. The foreign key
+        cascade (ON DELETE CASCADE) on requirement_embeddings.requirement_id
+        automatically deletes the associated embedding.
+
+        Args:
+            requirement_id: The requirement identifier.
+
+        Returns:
+            True if the requirement was deleted, False if it did not exist.
+
+        Raises:
+            DatabaseError: If deletion fails.
+        """
+        try:
+            with self._get_connection() as conn:
+                # Use BEGIN IMMEDIATE to lock the database for this transaction
+                conn.execute("BEGIN IMMEDIATE TRANSACTION")
+
+                try:
+                    # Delete the requirement - cascade will delete embedding
+                    cursor = conn.execute(
+                        "DELETE FROM requirements WHERE id = ?",
+                        (requirement_id,),
+                    )
+                    deleted = cursor.rowcount > 0
+
+                    conn.execute("COMMIT")
+                    return deleted
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+        except sqlite3.Error as e:
+            raise DatabaseError(f"Failed to delete requirement: {e}") from e
 
     def delete_embedding(self, requirement_id: str) -> bool:
         """Delete the embedding for a requirement.

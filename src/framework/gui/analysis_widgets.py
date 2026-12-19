@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import html
-
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -52,6 +50,7 @@ class ResultPanel(QFrame):
 
         # Explanation
         self._explanation_label = QLabel()
+        self._explanation_label.setTextFormat(Qt.TextFormat.PlainText)
         self._explanation_label.setWordWrap(True)
         self._explanation_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
         layout.addWidget(self._explanation_label)
@@ -247,14 +246,16 @@ class ResultPanel(QFrame):
         header_layout.addStretch()
         layout.addLayout(header_layout)
 
-        # Original text
-        text_label = QLabel(html.escape(finding.original_text))
+        # Original text - plain text, no HTML escaping needed
+        text_label = QLabel(finding.original_text)
+        text_label.setTextFormat(Qt.TextFormat.PlainText)
         text_label.setWordWrap(True)
         text_label.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px;")
         layout.addWidget(text_label)
 
-        # Explanation
-        exp_label = QLabel(html.escape(finding.explanation))
+        # Explanation - plain text, no HTML escaping needed
+        exp_label = QLabel(finding.explanation)
+        exp_label.setTextFormat(Qt.TextFormat.PlainText)
         exp_label.setWordWrap(True)
         exp_label.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         layout.addWidget(exp_label)

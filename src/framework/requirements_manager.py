@@ -133,6 +133,23 @@ class RequirementManager:
         """Return the number of requirements."""
         return len(self._storage.get_requirements())
 
+    def delete_requirement(self, requirement_id: str) -> bool:
+        """Delete a requirement by its identifier.
+
+        Delegates to ProjectStorage for atomic deletion of the requirement
+        and its associated embedding. The requirement ID is not reused.
+
+        Args:
+            requirement_id: The requirement identifier to delete.
+
+        Returns:
+            True if the requirement was deleted, False if it did not exist.
+
+        Raises:
+            ProjectStorageError: If the deletion fails.
+        """
+        return self._storage.delete_requirement(requirement_id)
+
     def __bool__(self) -> bool:
         """Return True if there are any requirements."""
         return bool(self._storage.get_requirements())

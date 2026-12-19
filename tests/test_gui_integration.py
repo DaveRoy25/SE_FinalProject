@@ -6,9 +6,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
+from framework.gui.analysis_widgets import ResultPanel
 from framework.gui.main_window import MainWindow
 from framework.models.project import Project
 from framework.models.requirements import Requirement
@@ -1145,6 +1146,145 @@ class TestCreateProjectDialog:
         assert dialog._source_dir_edit.isReadOnly()
 
 
+class TestAnalysisWidgetsRegression:
+    """Focused regression tests for analysis_widgets HTML entity rendering."""
+
+    def test_finding_text_displays_unescaped_characters(self, qapp):
+        """Finding text and explanations display original unescaped characters.
+
+        This test verifies that apostrophes, quotation marks, ampersands,
+        and angle brackets display correctly in finding widgets, not as
+        HTML entities like &#x27; or &amp;.
+        """
+        panel = ResultPanel()
+        panel.show()
+
+        # Create a finding with special characters
+        from framework.consistency import AnalysisResultType, SemanticFinding
+
+        finding = SemanticFinding(
+            requirement_id="REQ-0001",
+            original_text="The system shall accept 'user input' & validate <data>.",
+            relationship=AnalysisResultType.CONFLICT,
+            method="semantic",
+            similarity=0.85,
+            explanation=(
+                "This requirement conflicts with REQ-0002 "
+                "because it uses 'accept' & 'validate' differently."
+            ),
+            nli_scores_e_to_q={"entailment": 0.1, "neutral": 0.2, "contradiction": 0.7},
+            nli_scores_q_to_e={"entailment": 0.1, "neutral": 0.3, "contradiction": 0.6},
+        )
+
+        # Add the finding to the panel
+        panel._add_finding_group("Potential Conflicts", [finding], "#DC2626")
+
+        # Process events to ensure widgets are rendered
+        qapp.processEvents()
+
+        # Find the text label and explanation label in the finding widget
+        finding_widget = panel._findings_layout.itemAt(
+            1
+        ).widget()  # Index 0 is header, 1 is finding
+        assert finding_widget is not None
+
+        # Get the text label (index 1 in the finding widget's layout - index 0 is header row)
+        text_label = finding_widget.layout().itemAt(1).widget()
+        assert isinstance(text_label, QLabel)
+        assert text_label.textFormat() == Qt.TextFormat.PlainText
+
+        # Get the explanation label (index 2 in the finding widget's layout)
+        exp_label = finding_widget.layout().itemAt(2).widget()
+        assert isinstance(exp_label, QLabel)
+        assert exp_label.textFormat() == Qt.TextFormat.PlainText
+
+        # Verify original text displays unescaped characters
+        displayed_text = text_label.text()
+        assert "'" in displayed_text, f"Apostrophe should display as ', got: {displayed_text}"
+        assert "&" in displayed_text, f"Ampersand should display as &, got: {displayed_text}"
+        assert "<" in displayed_text, f"Angle bracket should display as <, got: {displayed_text}"
+        assert ">" in displayed_text, f"Angle bracket should display as >, got: {displayed_text}"
+        assert "&#x27;" not in displayed_text, (
+            f"Should not contain HTML entity &#x27;, got: {displayed_text}"
+        )
+        assert "&amp;" not in displayed_text, (
+            f"Should not contain HTML entity &amp;, got: {displayed_text}"
+        )
+        assert "&lt;" not in displayed_text, (
+            f"Should not contain HTML entity &lt;, got: {displayed_text}"
+        )
+        assert "&gt;" not in displayed_text, (
+            f"Should not contain HTML entity &gt;, got: {displayed_text}"
+        )
+
+        # Verify explanation displays unescaped characters
+        displayed_exp = exp_label.text()
+        assert "'" in displayed_exp, f"Apostrophe should display as ', got: {displayed_exp}"
+        assert "&" in displayed_exp, f"Ampersand should display as &, got: {displayed_exp}"
+        assert "&#x27;" not in displayed_exp, (
+            f"Should not contain HTML entity &#x27;, got: {displayed_exp}"
+        )
+        assert "&amp;" not in displayed_exp, (
+            f"Should not contain HTML entity &amp;, got: {displayed_exp}"
+        )
+
+        panel.close()
+
+    def test_header_retains_rich_text_formatting(self, qapp):
+        """The header preserves intentional HTML formatting."""
+        panel = ResultPanel()
+        panel.show()
+
+        panel._header_label.setText('<span style="color: #DC2626;">CONFLICT</span>')
+
+        assert panel._header_label.textFormat() in (
+            Qt.TextFormat.AutoText,
+            Qt.TextFormat.RichText,
+        )
+        assert "CONFLICT" in panel._header_label.text()
+
+        panel.close()
+
+    def test_user_provided_text_never_interpreted_as_html(self, qapp):
+        """User-provided requirement text is never interpreted as HTML.
+
+        This test ensures that if a user enters text containing HTML-like
+        content, it is displayed literally and not rendered as HTML.
+        """
+        panel = ResultPanel()
+        panel.show()
+
+        # Create a finding with HTML-like user input
+        from framework.consistency import AnalysisResultType, SemanticFinding
+
+        finding = SemanticFinding(
+            requirement_id="REQ-0001",
+            original_text="The system shall handle <script>alert('xss')</script> input.",
+            relationship=AnalysisResultType.CONFLICT,
+            method="semantic",
+            similarity=0.85,
+            explanation="Potential XSS vector detected in requirement text.",
+            nli_scores_e_to_q={"entailment": 0.1, "neutral": 0.2, "contradiction": 0.7},
+            nli_scores_q_to_e={"entailment": 0.1, "neutral": 0.3, "contradiction": 0.6},
+        )
+
+        panel._add_finding_group("Potential Conflicts", [finding], "#DC2626")
+        qapp.processEvents()
+
+        finding_widget = panel._findings_layout.itemAt(1).widget()
+        text_label = finding_widget.layout().itemAt(1).widget()
+        assert isinstance(text_label, QLabel)
+        assert text_label.textFormat() == Qt.TextFormat.PlainText
+
+        # Verify the HTML-like text is displayed literally, not rendered
+        displayed_text = text_label.text()
+        assert "<script>" in displayed_text, "HTML tags should display literally"
+        assert "</script>" in displayed_text, "HTML tags should display literally"
+        assert "alert('xss')" in displayed_text, "Script content should display literally"
+
+        panel.close()
+
+
 class TestRequirementsPageRegression:
     """Focused regression tests for RequirementsPage M2.3 functionality."""
 
@@ -1637,6 +1777,350 @@ class TestRequirementsPageRegression:
         # The finding widget should contain the escaped text
         # Since we're using a more complex layout, just verify the panel shows DUPLICATE
         # and the requirement text is properly handled
+
+        window.close()
+
+    def test_delete_requirement_success(self, qapp, isolated_settings, tmp_path, monkeypatch):
+        """Successful requirement deletion removes it from the list and invalidates cache."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add some requirements directly
+        storage.add_requirement(Requirement(id="REQ-0001", text="First requirement"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second requirement"))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third requirement"))
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Refresh embedding cache
+        if window._embedding_cache_manager:
+            window._embedding_cache_manager.refresh()
+
+        # Verify initial count
+        assert req_page._requirements_list.count() == 3
+        assert "3 requirements" in req_page._count_label.text()
+
+        # Select the middle requirement
+        req_page._requirements_list.setCurrentRow(1)
+        qapp.processEvents()
+
+        # Verify delete button is enabled
+        assert req_page._delete_button.isEnabled()
+
+        # Confirm deletion in dialog
+        # We need to mock QMessageBox.question to return Yes
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            req_page._delete_button.click()
+            qapp.processEvents()
+
+        # Wait for deletion to complete
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify requirement was deleted
+        assert req_page._requirements_list.count() == 2
+        assert "2 requirements" in req_page._count_label.text()
+
+        # Verify remaining requirements
+        items = [req_page._requirements_list.item(i).text() for i in range(2)]
+        assert any("REQ-0001" in item for item in items)
+        assert any("REQ-0003" in item for item in items)
+        assert not any("REQ-0002" in item for item in items)
+
+        # Verify database state
+        storage2 = ProjectStorage(project)
+        storage2.open()
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 2
+        assert requirements[0].id == "REQ-0001"
+        assert requirements[1].id == "REQ-0003"
+
+        # Verify cache was invalidated (embedding_cache_manager should be invalidated)
+        if window._embedding_cache_manager:
+            assert window._embedding_cache_manager._is_invalidated
+
+        # Verify pending analysis cleared
+        assert req_page._last_analysis_result is None
+        assert not req_page._result_panel.isVisible()
+
+        window.close()
+
+    def test_delete_requirement_cancellation(self, qapp, isolated_settings, tmp_path):
+        """Cancelling deletion leaves requirement in list and database."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add some requirements directly
+        storage.add_requirement(Requirement(id="REQ-0001", text="First requirement"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second requirement"))
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Refresh embedding cache
+        if window._embedding_cache_manager:
+            window._embedding_cache_manager.refresh()
+
+        # Verify initial count
+        assert req_page._requirements_list.count() == 2
+
+        # Select the first requirement
+        req_page._requirements_list.setCurrentRow(0)
+        qapp.processEvents()
+
+        # Click delete button but cancel in dialog
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            req_page._delete_button.click()
+            qapp.processEvents()
+
+        # Verify requirement was NOT deleted
+        assert req_page._requirements_list.count() == 2
+        assert "2 requirements" in req_page._count_label.text()
+
+        # Verify database state unchanged
+        storage2 = ProjectStorage(project)
+        storage2.open()
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 2
+        assert requirements[0].id == "REQ-0001"
+        assert requirements[1].id == "REQ-0002"
+
+        window.close()
+
+    def test_delete_requirement_database_failure(
+        self, qapp, isolated_settings, tmp_path, monkeypatch
+    ):
+        """Database failure during deletion shows error and preserves requirement in GUI."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add some requirements directly
+        storage.add_requirement(Requirement(id="REQ-0001", text="First requirement"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second requirement"))
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Refresh embedding cache
+        if window._embedding_cache_manager:
+            window._embedding_cache_manager.refresh()
+
+        # Verify initial count
+        assert req_page._requirements_list.count() == 2
+
+        # Select the first requirement
+        req_page._requirements_list.setCurrentRow(0)
+        qapp.processEvents()
+
+        # Mock delete_requirement to raise DatabaseError
+        def mock_delete_requirement(requirement_id):
+            raise DatabaseError("Simulated database error")
+
+        monkeypatch.setattr(req_page._manager, "delete_requirement", mock_delete_requirement)
+
+        # Click delete button and confirm
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            req_page._delete_button.click()
+            qapp.processEvents()
+
+        # Wait for operation to complete
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify requirement was NOT removed from GUI
+        assert req_page._requirements_list.count() == 2
+        assert "2 requirements" in req_page._count_label.text()
+
+        # Verify database state unchanged
+        storage2 = ProjectStorage(project)
+        storage2.open()
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 2
+        assert requirements[0].id == "REQ-0001"
+        assert requirements[1].id == "REQ-0002"
+
+        window.close()
+
+    def test_delete_requirement_disabled_during_analysis(
+        self, qapp, isolated_settings, tmp_path, monkeypatch
+    ):
+        """Delete button is disabled while consistency analysis is running."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add a requirement directly
+        storage.add_requirement(Requirement(id="REQ-0001", text="First requirement"))
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Refresh embedding cache
+        if window._embedding_cache_manager:
+            window._embedding_cache_manager.refresh()
+
+        # Verify initial count
+        assert req_page._requirements_list.count() == 1
+
+        # Select the requirement
+        req_page._requirements_list.setCurrentRow(0)
+        qapp.processEvents()
+
+        # Verify delete button is enabled initially
+        assert req_page._delete_button.isEnabled()
+
+        # Simulate analysis active state using the proper method
+        req_page._set_analysis_state(True)
+
+        # Verify delete button is now disabled
+        assert not req_page._delete_button.isEnabled()
+
+        # Clean up
+        req_page._set_analysis_state(False)
+
+        window.close()
+
+    def test_consistency_analysis_after_deletion(
+        self, qapp, isolated_settings, tmp_path, monkeypatch
+    ):
+        """Consistency analysis works correctly after requirement deletion."""
+        # Create a project first
+        project_dir = tmp_path / "TestProject"
+        project_dir.mkdir(parents=True)
+        project = Project(name="Test Project", project_dir=project_dir)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add some requirements directly
+        storage.add_requirement(Requirement(id="REQ-0001", text="The system shall save data."))
+        storage.add_requirement(
+            Requirement(id="REQ-0002", text="The system shall log user activity.")
+        )
+        storage.add_requirement(Requirement(id="REQ-0003", text="The system shall not save data."))
+
+        window = MainWindow()
+        window._settings = isolated_settings
+        window._load_recent_projects()
+        window.show()
+
+        # Open the project
+        window._on_recent_project_selected(project_dir)
+
+        req_page = window._requirements_page
+        assert req_page is not None
+
+        # Refresh embedding cache
+        if window._embedding_cache_manager:
+            window._embedding_cache_manager.refresh()
+
+        # Verify initial count
+        assert req_page._requirements_list.count() == 3
+
+        # Delete the middle requirement (REQ-0002)
+        req_page._requirements_list.setCurrentRow(1)
+        qapp.processEvents()
+
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            req_page._delete_button.click()
+            qapp.processEvents()
+
+        # Wait for deletion to complete
+        import time
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify requirement was deleted
+        assert req_page._requirements_list.count() == 2
+
+        # Now add a new requirement that conflicts with REQ-0003
+        # Mock NLI to return bidirectional contradiction (C/C -> CONFLICT)
+        def mock_nli_batch_conflict(pairs):
+            results = []
+            for premise, hypothesis in pairs:
+                if "save" in premise and "not save" in hypothesis:
+                    results.append({"entailment": 0.05, "neutral": 0.15, "contradiction": 0.8})
+                elif "not save" in premise and "save" in hypothesis:
+                    results.append({"entailment": 0.05, "neutral": 0.15, "contradiction": 0.8})
+                else:
+                    results.append({"entailment": 0.2, "neutral": 0.7, "contradiction": 0.1})
+            return results
+
+        monkeypatch.setattr(
+            "framework.gui.analysis_worker.predict_nli_batch", mock_nli_batch_conflict
+        )
+
+        # Add a new requirement that conflicts with REQ-0003 (not exact duplicate of REQ-0001)
+        req_page._requirement_input.setPlainText("The system must save data.")
+        req_page._add_button.click()
+
+        start = time.time()
+        while req_page.is_analysis_active() and (time.time() - start) < 5.0:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        # Verify conflict detected (REVIEW_REQUIRED)
+        assert req_page._result_panel.isVisible()
+        assert "Needs Review" in req_page._result_panel._header_label.text()
+        assert not req_page._result_panel._approve_button.isVisible()
 
         window.close()
 

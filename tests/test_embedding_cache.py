@@ -2210,6 +2210,243 @@ class TestEmbeddingCacheManager:
 
         assert not manager.is_initialized
 
+    # Tests for requirement deletion and cache synchronization
+
+    def test_synchronize_after_requirement_deletion_rebuilds_index(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Synchronization after requirement deletion rebuilds index with remaining requirements."""
+        storage = self._create_project_with_requirements(
+            tmp_path,
+            [
+                "The system shall save data.",  # REQ-0001
+                "The system shall load data.",  # REQ-0002
+                "The system shall delete data.",  # REQ-0003
+            ],
+        )
+
+        from framework.embedding import get_model_name, get_model_revision
+
+        # Save valid embeddings for all three
+        for i in range(1, 4):
+            req_id = f"REQ-{i:04d}"
+            req = storage.get_requirement_by_id(req_id)
+            text_hash = self._compute_text_hash(req.text)
+            embedding = self._create_deterministic_embedding(i)
+            self._save_embedding_direct(
+                storage,
+                req_id,
+                get_model_name(),
+                get_model_revision(),
+                text_hash,
+                embedding,
+                get_preprocessing_version(),
+            )
+
+        # First synchronization - all valid
+        encode_called = {"count": 0}
+
+        def mock_encode_batch(texts):
+            encode_called["count"] += 1
+            raise AssertionError("encode_batch should not be called when all embeddings are VALID")
+
+        monkeypatch.setattr("framework.embedding_cache.encode_batch", mock_encode_batch)
+
+        synchronizer = EmbeddingCacheSynchronizer(storage)
+        index1 = synchronizer.synchronize()
+        assert index1.size == 3
+        assert set(index1.get_requirement_ids()) == {"REQ-0001", "REQ-0002", "REQ-0003"}
+        assert encode_called["count"] == 0
+
+        # Delete middle requirement
+        storage.delete_requirement("REQ-0002")
+
+        # Second synchronization - should rebuild index without REQ-0002
+        # No inference needed since remaining embeddings are VALID
+        encode_called["count"] = 0
+        monkeypatch.setattr("framework.embedding_cache.encode_batch", mock_encode_batch)
+
+        index2 = synchronizer.synchronize()
+        assert index2.size == 2
+        assert set(index2.get_requirement_ids()) == {"REQ-0001", "REQ-0003"}
+        assert encode_called["count"] == 0
+
+    def test_synchronize_zero_inference_after_deletion_when_remaining_valid(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Zero inference during cache reconstruction when all remaining embeddings are valid."""
+        storage = self._create_project_with_requirements(
+            tmp_path,
+            [
+                "The system shall save data.",  # REQ-0001
+                "The system shall load data.",  # REQ-0002
+                "The system shall delete data.",  # REQ-0003
+            ],
+        )
+
+        from framework.embedding import get_model_name, get_model_revision
+
+        # Save valid embeddings for all three
+        for i in range(1, 4):
+            req_id = f"REQ-{i:04d}"
+            req = storage.get_requirement_by_id(req_id)
+            text_hash = self._compute_text_hash(req.text)
+            embedding = self._create_deterministic_embedding(i)
+            self._save_embedding_direct(
+                storage,
+                req_id,
+                get_model_name(),
+                get_model_revision(),
+                text_hash,
+                embedding,
+                get_preprocessing_version(),
+            )
+
+        # First synchronization
+        expected_texts_1 = [
+            "The system shall save data.",
+            "The system shall load data.",
+            "The system shall delete data.",
+        ]
+        monkeypatch.setattr(
+            "framework.embedding_cache.encode_batch", self._mock_encode_batch(expected_texts_1)
+        )
+
+        synchronizer = EmbeddingCacheSynchronizer(storage)
+        index1 = synchronizer.synchronize()
+        assert index1.size == 3
+
+        # Delete one requirement
+        storage.delete_requirement("REQ-0002")
+
+        # Second synchronization - should skip inference entirely
+        encode_called = {"count": 0}
+
+        def mock_encode_batch_2(texts):
+            encode_called["count"] += 1
+            raise AssertionError(
+                "encode_batch should not be called when all remaining embeddings are VALID"
+            )
+
+        monkeypatch.setattr("framework.embedding_cache.encode_batch", mock_encode_batch_2)
+
+        index2 = synchronizer.synchronize()
+        assert index2.size == 2
+        assert set(index2.get_requirement_ids()) == {"REQ-0001", "REQ-0003"}
+        assert encode_called["count"] == 0
+
+    def test_synchronize_after_final_requirement_deletion(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Synchronization after deleting the final requirement returns empty index."""
+        storage = self._create_project_with_requirements(tmp_path, ["The system shall save data."])
+
+        from framework.embedding import get_model_name, get_model_revision
+
+        # Save valid embedding
+        req = storage.get_requirement_by_id("REQ-0001")
+        text_hash = self._compute_text_hash(req.text)
+        embedding = self._create_deterministic_embedding(1)
+        self._save_embedding_direct(
+            storage,
+            "REQ-0001",
+            get_model_name(),
+            get_model_revision(),
+            text_hash,
+            embedding,
+            get_preprocessing_version(),
+        )
+
+        # First synchronization
+        expected_texts = ["The system shall save data."]
+        monkeypatch.setattr(
+            "framework.embedding_cache.encode_batch", self._mock_encode_batch(expected_texts)
+        )
+
+        synchronizer = EmbeddingCacheSynchronizer(storage)
+        index1 = synchronizer.synchronize()
+        assert index1.size == 1
+
+        # Delete the only requirement
+        storage.delete_requirement("REQ-0001")
+
+        # Second synchronization - should return empty index
+        encode_called = {"count": 0}
+
+        def mock_encode_batch_2(texts):
+            encode_called["count"] += 1
+            raise AssertionError("encode_batch should not be called for empty repository")
+
+        monkeypatch.setattr("framework.embedding_cache.encode_batch", mock_encode_batch_2)
+
+        index2 = synchronizer.synchronize()
+        assert index2.size == 0
+        assert index2.get_requirement_ids() == []
+        assert encode_called["count"] == 0
+
+    def test_manager_refresh_after_deletion_rebuilds_index(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """EmbeddingCacheManager.refresh() rebuilds index after requirement deletion."""
+        storage = self._create_project_with_requirements(
+            tmp_path,
+            [
+                "The system shall save data.",  # REQ-0001
+                "The system shall load data.",  # REQ-0002
+            ],
+        )
+
+        from framework.embedding import get_model_name, get_model_revision
+
+        # Save valid embeddings
+        for i in range(1, 3):
+            req_id = f"REQ-{i:04d}"
+            req = storage.get_requirement_by_id(req_id)
+            text_hash = self._compute_text_hash(req.text)
+            embedding = self._create_deterministic_embedding(i)
+            self._save_embedding_direct(
+                storage,
+                req_id,
+                get_model_name(),
+                get_model_revision(),
+                text_hash,
+                embedding,
+                get_preprocessing_version(),
+            )
+
+        # Initialize manager
+        expected_texts = [
+            "The system shall save data.",
+            "The system shall load data.",
+        ]
+        monkeypatch.setattr(
+            "framework.embedding_cache.encode_batch", self._mock_encode_batch(expected_texts)
+        )
+
+        manager = EmbeddingCacheManager(storage)
+        index1 = manager.initialize()
+        assert index1.size == 2
+
+        # Delete one requirement
+        storage.delete_requirement("REQ-0002")
+
+        # Refresh - should rebuild index without REQ-0002
+        # No inference needed since remaining embedding is VALID
+        encode_called = {"count": 0}
+
+        def mock_encode_batch_2(texts):
+            encode_called["count"] += 1
+            raise AssertionError(
+                "encode_batch should not be called when all remaining embeddings are VALID"
+            )
+
+        monkeypatch.setattr("framework.embedding_cache.encode_batch", mock_encode_batch_2)
+
+        index2 = manager.refresh()
+        assert index2.size == 1
+        assert index2.get_requirement_ids() == ["REQ-0001"]
+        assert encode_called["count"] == 0
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

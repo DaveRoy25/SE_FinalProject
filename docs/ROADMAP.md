@@ -1,12 +1,12 @@
 # Implementation roadmap
 
-**Current milestone: M2.4 — Local AI and Optimized Semantic Analysis (M2.4.1–M2.4.4 semantic prototype completed; Hybrid Analysis pending).**
+**Current milestone: M2.5 — Complete Requirement Resolution Workflow (implemented, verified and approved).**
 
-M0, M1.1, M2.1, M2.2, M2.3 and M2.4 (semantic prototype: M2.4.1–M2.4.4) have been implemented, verified and approved. The desktop application includes persistent SQLite-based project management, a Requirement Consistency Agent with exact duplicate detection and bidirectional NLI semantic analysis, asynchronous analysis, an animated loading indicator and interactive result presentation.
+M0, M1.1, M2.1, M2.2, M2.3, M2.4 (semantic prototype: M2.4.1–M2.4.4; Hybrid Analysis: M2.4.5) and M2.5 have been implemented, verified and approved. The desktop application includes persistent SQLite-based project management, a Requirement Consistency Agent with exact duplicate detection, bidirectional NLI semantic analysis, and deterministic hybrid analysis (numerical constraint extraction, unit normalization, interval/scope analysis, technical entity analysis), asynchronous analysis, an animated loading indicator, interactive result presentation, and a complete requirement resolution workflow with atomic deletion, persistent ID allocation, and lazy embedding index reconstruction.
 
-The semantic prototype implements matrix-based candidate retrieval, bidirectional NLI classification with directional argmax, embedding reuse, atomic persistence with approval guards, and full GUI integration. Known limitations: experimental retrieval threshold (0.5), imperfect NLI classification, numerical/technical entity analysis not yet integrated, offline inference supported but not independently verified with networking disconnected, raw-logit enforcement deferred, compatible findings collapsed with visible coverage disclosure.
+The semantic prototype (M2.4.1–M2.4.4) implements matrix-based candidate retrieval, bidirectional NLI classification with directional argmax, embedding reuse, atomic persistence with approval guards, and full GUI integration. Its known limitations at that stage were: experimental retrieval threshold (0.5), imperfect NLI classification for independent compatible obligations and numerical contradictions, numerical/technical entity analysis not yet integrated, offline inference supported but not independently verified with networking disconnected, raw-logit enforcement deferred, compatible findings collapsed with visible coverage disclosure.
 
-M2.4 Hybrid Analysis (deterministic constraint/scope checks) and M2.5 Requirement Resolution Workflow remain pending explicit implementation authorization. Refer to `docs/REQUIREMENT_CONSISTENCY_AGENT.md` for the technical design.
+Hybrid Analysis (M2.4.5) adds deterministic numerical/technical entity analysis with conservative precedence: decisive numerical findings > decisive technical entity findings > NLI (E/E, C/C, N/N, mixed), subject to the complementary constraint handling defined in ADR-077. Uncertainty is handled conservatively: any blocking finding (CONFLICT, DUPLICATE, UNCERTAIN) triggers REVIEW_REQUIRED.
 
 Do not implement future milestones without explicit authorization. Later milestone descriptions are directional, not complete implementation specifications.
 
@@ -577,7 +577,7 @@ At the end of this milestone, a user should be able to:
   - Approval guard rejects missing embedding
   - Successful save with failed refresh shows warning
 
-### Known Limitations
+### Historical Limitations of the Semantic Prototype (Before M2.4.5)
 
 1. **Experimental retrieval threshold**: The similarity threshold of 0.5 is an experimental configuration value, not a production guarantee. Retrieval recall for labeled duplicate/conflict pairs has not been independently validated.
 
@@ -670,7 +670,7 @@ Divided into the following steps:
 - M2.2 — Persistent requirement repository and project management (completed)
 - M2.3 — Deterministic Requirement Consistency Analysis and GUI Foundation (completed)
 - M2.4 — Local AI and Optimized Semantic Analysis
-- M2.5 — Complete Requirement Resolution Workflow
+- M2.5 — Complete Requirement Resolution Workflow (implemented, verified and approved)
 - M2.6 — Academic Evaluation and Optimization
 
 #### M2.4 development stages
@@ -679,10 +679,45 @@ Divided into the following steps:
 - [x] M2.4.2 — Matrix-based semantic similarity, persistent embeddings and candidate selection.
 - [x] M2.4.3 — Bidirectional NLI analysis and deterministic decision engine.
 - [x] M2.4.4 — Integration of semantic analysis into the asynchronous application workflow.
-- [ ] M2.4.5 — Hybrid Analysis: numerical constraints, unit normalization, technical entities and hybrid decision logic.
+- [x] M2.4.5 — Hybrid Analysis: numerical constraint extraction, unit normalization, interval/scope analysis, technical entity analysis, hybrid decision precedence and GUI integration.
 
-M2.4.1–M2.4.4 constitute the completed semantic prototype.
-M2.4.5 remains pending implementation.
+M2.4.1–M2.4.5 constitute the completed M2.4 milestone.
+
+### M2.5 — Complete Requirement Resolution Workflow
+
+**Status: Implemented, verified and approved.**
+
+#### Scope implemented
+
+1. **Atomic requirement and embedding deletion** — `RequirementManager.delete_requirement(requirement_id)` removes both the requirement row and its associated embedding in a single SQLite transaction. If the requirement does not exist, the operation is a no-op (idempotent). The embedding cache is invalidated and rebuilt on next access.
+
+2. **Persistent requirement ID allocation** — Requirement IDs (REQ-XXXX) are allocated sequentially and never reused. Deleted IDs remain consumed; the next requirement receives the next available number. This ensures stable traceability and prevents ID collision across project lifetime. The sequence counter is stored as a `req_sequence` key in the existing `project_metadata` table without increasing the database schema version.
+
+3. **Backward compatibility with existing project databases** — The deletion feature works with databases created before M2.5. No schema migration is required; the existing `requirements` and `requirement_embeddings` tables support the operation natively. The `req_sequence` key is initialized on first use.
+
+4. **GUI deletion with confirmation** — The requirements list panel includes a single Delete button for the currently selected requirement. Clicking it opens a modal confirmation dialog showing the requirement ID and text. Only explicit confirmation triggers deletion. The list refreshes automatically after deletion.
+
+5. **Lazy embedding index reconstruction without re-encoding** — After deletion, the `EmbeddingCacheManager` marks the cache as stale. On next analysis, the index is rebuilt by loading only the remaining valid embeddings from the database. When all remaining cached embeddings are valid (matching model/revision/preprocessing version), no additional inference is required — only O(n) database loads for n remaining requirements.
+
+6. **Analysis invalidation after deletion** — Any active analysis result is cleared when a requirement is deleted. The user must re-analyze the current input against the updated repository. This prevents stale findings from persisting.
+
+7. **Safe plain-text rendering of analysis findings** — Fixed HTML entity rendering issue in `analysis_widgets.py`: finding text and explanations now display original unescaped characters (apostrophes, ampersands, angle brackets) instead of HTML entities like `&#x27;`, `&amp;`, `&lt;`, `&gt;`. User-provided text is never interpreted as HTML.
+
+8. **833 passing automated tests** — All unit, integration, and GUI regression tests pass, including new tests for deletion workflow, ID allocation persistence, and HTML entity rendering. Ruff linting and formatting checks pass.
+
+9. **Successful targeted manual GUI acceptance tests** — Manual verification of the complete deletion workflow: create project, add requirements, delete middle requirement, verify ID gap persists, verify lazy index rebuild, verify analysis invalidation.
+
+#### Acceptance criteria
+
+- [x] Atomic deletion of requirement and embedding in single transaction
+- [x] Requirement IDs never reused (gap persists after deletion)
+- [x] Works with pre-M2.5 project databases (no migration needed)
+- [x] GUI delete button with confirmation dialog
+- [x] Lazy embedding index rebuild without re-encoding when cached embeddings are valid
+- [x] Analysis result cleared after deletion
+- [x] Plain-text rendering of special characters in findings
+- [x] All 833 tests pass, Ruff checks pass
+- [x] Manual GUI acceptance tests successful
 
 ### M3 — Test Understanding Agent
 

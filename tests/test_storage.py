@@ -538,7 +538,7 @@ class TestProjectStorage:
         assert requirements[3].id == "REQ-10001"
 
     def test_malformed_requirement_id_raises_error(self, tmp_path: Path) -> None:
-        """Malformed requirement IDs produce meaningful storage error, not silent reset."""
+        """Malformed requirement IDs produce meaningful storage error on open, not silent reset."""
         project = self._create_temp_project(tmp_path)
         storage = ProjectStorage(project)
         storage.initialize()
@@ -552,9 +552,10 @@ class TestProjectStorage:
                 ("INVALID-ID", "Malformed requirement", "2024-01-01T00:00:00"),
             )
 
-        # get_next_requirement_number should raise DatabaseError with meaningful message
+        # Opening the database should raise DatabaseError with meaningful message
+        storage2 = ProjectStorage(project)
         with pytest.raises(DatabaseError, match="Malformed requirement ID"):
-            storage.get_next_requirement_number()
+            storage2.open()
 
         # get_requirements returns the malformed ID (sorted as 0 by CAST) but doesn't fail
         # The error occurs when trying to use the ID for sequencing
@@ -743,7 +744,7 @@ class TestProjectStorage:
         assert storage3.project.project_dir == new_dir
 
     def test_get_next_requirement_number_validates_all_ids(self, tmp_path: Path) -> None:
-        """get_next_requirement_number validates all stored IDs, not just the max."""
+        """Opening a database with malformed IDs raises DatabaseError."""
         project = self._create_temp_project(tmp_path)
         storage = ProjectStorage(project)
         storage.initialize()
@@ -761,12 +762,13 @@ class TestProjectStorage:
                 ("INVALID-ID", "Malformed", "2024-01-01T00:00:00"),
             )
 
-        # get_next_requirement_number should raise DatabaseError due to malformed ID
+        # Opening the database should raise DatabaseError due to malformed ID
+        storage2 = ProjectStorage(project)
         with pytest.raises(DatabaseError, match="Malformed requirement ID"):
-            storage.get_next_requirement_number()
+            storage2.open()
 
     def test_get_next_requirement_number_with_valid_and_malformed_ids(self, tmp_path: Path) -> None:
-        """get_next_requirement_number fails when any ID is malformed, even if valid IDs exist."""
+        """Opening a database with malformed IDs raises DatabaseError even if valid IDs exist."""
         project = self._create_temp_project(tmp_path)
         storage = ProjectStorage(project)
         storage.initialize()
@@ -784,9 +786,10 @@ class TestProjectStorage:
         storage.add_requirement(Requirement(id="REQ-0005", text="Valid 5"))
         storage.add_requirement(Requirement(id="REQ-0010", text="Valid 10"))
 
-        # get_next_requirement_number should still raise DatabaseError due to malformed ID
+        # Opening the database should raise DatabaseError due to malformed ID
+        storage2 = ProjectStorage(project)
         with pytest.raises(DatabaseError, match="Malformed requirement ID"):
-            storage.get_next_requirement_number()
+            storage2.open()
 
     def test_initialize_existing_project_does_not_delete_database(self, tmp_path: Path) -> None:
         """Attempting to initialize an existing project does not delete or modify its database."""
@@ -869,9 +872,10 @@ class TestProjectStorage:
                     (req_id, "Test requirement", "2024-01-01T00:00:00"),
                 )
 
-            # get_next_requirement_number should raise DatabaseError
+            # Opening the database should raise DatabaseError
+            storage2 = ProjectStorage(project)
             with pytest.raises(DatabaseError, match="Malformed requirement ID"):
-                storage.get_next_requirement_number()
+                storage2.open()
 
 
 class TestEmbeddingStorage:
@@ -1357,6 +1361,454 @@ class TestEmbeddingStorage:
         # Embedding should be gone due to CASCADE
         result = storage.get_embedding("REQ-0001")
         assert result is None
+
+    def test_delete_requirement_atomic_transaction(self, tmp_path: Path) -> None:
+        """Verify atomic deletion of a requirement and its embedding."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
+        embedding = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
+
+        # Verify both exist before deletion
+        assert storage.get_requirement_by_id("REQ-0001") is not None
+        assert storage.get_embedding("REQ-0001") is not None
+
+        # Delete requirement using the new method
+        deleted = storage.delete_requirement("REQ-0001")
+        assert deleted is True
+
+        # Verify both are gone
+        assert storage.get_requirement_by_id("REQ-0001") is None
+        assert storage.get_embedding("REQ-0001") is None
+
+    def test_delete_requirement_nonexistent_returns_false(self, tmp_path: Path) -> None:
+        """delete_requirement returns False for nonexistent requirement."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        deleted = storage.delete_requirement("REQ-9999")
+        assert deleted is False
+
+    def test_delete_requirement_preserves_other_requirements(self, tmp_path: Path) -> None:
+        """delete_requirement preserves unrelated requirements and embeddings."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add multiple requirements with embeddings
+        storage.add_requirement(Requirement(id="REQ-0001", text="First requirement"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second requirement"))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third requirement"))
+
+        emb1 = self._create_valid_embedding()
+        emb2 = self._create_valid_embedding()
+        emb3 = self._create_valid_embedding()
+
+        expected_text_hash1 = storage._compute_text_hash("First requirement")
+        expected_text_hash2 = storage._compute_text_hash("Second requirement")
+        expected_text_hash3 = storage._compute_text_hash("Third requirement")
+
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", emb1, expected_text_hash=expected_text_hash1
+        )
+        storage.save_embedding(
+            "REQ-0002", "model1", "rev1", emb2, expected_text_hash=expected_text_hash2
+        )
+        storage.save_embedding(
+            "REQ-0003", "model1", "rev1", emb3, expected_text_hash=expected_text_hash3
+        )
+
+        # Delete middle requirement
+        deleted = storage.delete_requirement("REQ-0002")
+        assert deleted is True
+
+        # Verify REQ-0001 and REQ-0003 still exist with their embeddings
+        assert storage.get_requirement_by_id("REQ-0001") is not None
+        assert storage.get_embedding("REQ-0001") is not None
+        assert storage.get_requirement_by_id("REQ-0003") is not None
+        assert storage.get_embedding("REQ-0003") is not None
+
+        # Verify REQ-0002 is gone
+        assert storage.get_requirement_by_id("REQ-0002") is None
+        assert storage.get_embedding("REQ-0002") is None
+
+    def test_delete_requirement_rollback_on_failure(self, tmp_path: Path) -> None:
+        """delete_requirement rolls back on database failure, leaving data intact."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="Test requirement"))
+        embedding = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Test requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
+
+        # Add a trigger that aborts the DELETE on requirements table
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("""
+                CREATE TRIGGER abort_requirement_delete
+                BEFORE DELETE ON requirements
+                BEGIN
+                    SELECT RAISE(ABORT, 'Simulated delete failure');
+                END
+            """)
+            conn.commit()
+
+        # Attempt to delete - should fail
+        with pytest.raises(DatabaseError, match="Simulated delete failure"):
+            storage.delete_requirement("REQ-0001")
+
+        # Verify data is still intact (rollback worked)
+        assert storage.get_requirement_by_id("REQ-0001") is not None
+        assert storage.get_embedding("REQ-0001") is not None
+
+        # Clean up trigger
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("DROP TRIGGER IF EXISTS abort_requirement_delete")
+            conn.commit()
+
+    def test_delete_final_requirement(self, tmp_path: Path) -> None:
+        """Deleting the final requirement in the repository works correctly."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="Only requirement"))
+        embedding = self._create_valid_embedding()
+        expected_text_hash = storage._compute_text_hash("Only requirement")
+        storage.save_embedding(
+            "REQ-0001", "model1", "rev1", embedding, expected_text_hash=expected_text_hash
+        )
+
+        # Delete the only requirement
+        deleted = storage.delete_requirement("REQ-0001")
+        assert deleted is True
+
+        # Verify repository is empty
+        assert storage.get_requirements() == []
+        assert storage.get_requirement_by_id("REQ-0001") is None
+        assert storage.get_embedding("REQ-0001") is None
+
+        # Verify next requirement number continues from persistent counter (2)
+        # The counter was advanced to 1 when REQ-0001 was added, so next is 2
+        assert storage.get_next_requirement_number() == 2
+
+    def test_delete_requirement_id_not_reused_after_reopen(self, tmp_path: Path) -> None:
+        """Deleted requirement IDs are not reused after reopening the project."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second"))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third"))
+
+        # Delete middle requirement
+        storage.delete_requirement("REQ-0002")
+
+        # Reopen project
+        storage2 = ProjectStorage(project)
+        storage2.open()
+
+        # Next requirement number should be 4 (not reusing 2)
+        assert storage2.get_next_requirement_number() == 4
+
+        # Add new requirement - should get REQ-0004
+        storage2.add_requirement(Requirement(id="REQ-0004", text="Fourth"))
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 3
+        assert requirements[0].id == "REQ-0001"
+        assert requirements[1].id == "REQ-0003"
+        assert requirements[2].id == "REQ-0004"
+
+    def test_delete_highest_id_reopen_and_add(self, tmp_path: Path) -> None:
+        """Deleting the highest requirement ID, reopening, and adding preserves counter."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second"))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third"))
+
+        # Delete highest ID
+        storage.delete_requirement("REQ-0003")
+
+        # Reopen project
+        storage2 = ProjectStorage(project)
+        storage2.open()
+
+        # Counter should still be 3 (not decreased)
+        assert storage2.get_next_requirement_number() == 4
+
+        # Add new requirement - should get REQ-0004
+        storage2.add_requirement(Requirement(id="REQ-0004", text="Fourth"))
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 3
+        assert requirements[0].id == "REQ-0001"
+        assert requirements[1].id == "REQ-0002"
+        assert requirements[2].id == "REQ-0004"
+
+    def test_delete_all_requirements_reopen_and_add(self, tmp_path: Path) -> None:
+        """Deleting all requirements, reopening, and adding preserves counter."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second"))
+
+        # Delete all requirements
+        storage.delete_requirement("REQ-0001")
+        storage.delete_requirement("REQ-0002")
+
+        # Reopen project
+        storage2 = ProjectStorage(project)
+        storage2.open()
+
+        # Counter should still be 2 (not reset)
+        assert storage2.get_next_requirement_number() == 3
+
+        # Add new requirement - should get REQ-0003
+        storage2.add_requirement(Requirement(id="REQ-0003", text="Third"))
+        requirements = storage2.get_requirements()
+        assert len(requirements) == 1
+        assert requirements[0].id == "REQ-0003"
+
+    def test_open_v3_database_without_req_sequence(self, tmp_path: Path) -> None:
+        """Opening an existing v3 database without req_sequence initializes it."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second"))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third"))
+
+        # Manually remove req_sequence (simulating v3 database before this feature)
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("DELETE FROM project_metadata WHERE key = 'req_sequence'")
+            conn.commit()
+
+        # Reopen - should initialize req_sequence to max existing ID (3)
+        storage2 = ProjectStorage(project)
+        storage2.open()
+
+        assert storage2.get_next_requirement_number() == 4
+
+    def test_counter_advancement_add_requirement(self, tmp_path: Path) -> None:
+        """Counter advances correctly through add_requirement()."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add requirements sequentially
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        assert storage.get_next_requirement_number() == 2
+
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second"))
+        assert storage.get_next_requirement_number() == 3
+
+        # Add out-of-sequence ID (should advance counter to that ID)
+        storage.add_requirement(Requirement(id="REQ-0010", text="Tenth"))
+        assert storage.get_next_requirement_number() == 11
+
+        # Add another sequential (should continue from 11)
+        storage.add_requirement(Requirement(id="REQ-0011", text="Eleventh"))
+        assert storage.get_next_requirement_number() == 12
+
+    def test_counter_advancement_save_requirement_and_embedding(self, tmp_path: Path) -> None:
+        """Counter advances correctly through save_requirement_and_embedding()."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        import numpy as np
+
+        from framework.embedding import get_embedding_dimension
+
+        def create_embedding():
+            embedding = np.random.randn(get_embedding_dimension()).astype(np.float32)
+            return embedding / np.linalg.norm(embedding)
+
+        # Add requirement with embedding
+        req1 = Requirement(id="REQ-0001", text="First")
+        storage.save_requirement_and_embedding(req1, "model", "rev", create_embedding())
+        assert storage.get_next_requirement_number() == 2
+
+        # Add another with embedding
+        req2 = Requirement(id="REQ-0002", text="Second")
+        storage.save_requirement_and_embedding(req2, "model", "rev", create_embedding())
+        assert storage.get_next_requirement_number() == 3
+
+        # Add out-of-sequence ID with embedding
+        req10 = Requirement(id="REQ-0010", text="Tenth")
+        storage.save_requirement_and_embedding(req10, "model", "rev", create_embedding())
+        assert storage.get_next_requirement_number() == 11
+
+    def test_counter_preservation_after_save_project(self, tmp_path: Path) -> None:
+        """Counter is preserved after save_project() updates metadata."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        storage.add_requirement(Requirement(id="REQ-0002", text="Second"))
+        storage.add_requirement(Requirement(id="REQ-0003", text="Third"))
+
+        # Update project metadata
+        storage.project.name = "Updated Name"
+        storage.project.source_code_dir = Path("/new/source")
+        storage.save_project()
+
+        # Reopen and verify counter preserved
+        storage2 = ProjectStorage(project)
+        storage2.open()
+
+        assert storage2.get_next_requirement_number() == 4
+        assert storage2.project.name == "Updated Name"
+        assert storage2.project.source_code_dir == Path("/new/source")
+
+    def test_counter_rollback_on_update_failure(self, tmp_path: Path) -> None:
+        """Transaction rollback when counter UPDATE fails (trigger abort)."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add a requirement first
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        assert storage.get_next_requirement_number() == 2
+
+        # Add a trigger that aborts the UPDATE on project_metadata
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("""
+                CREATE TRIGGER abort_counter_update
+                BEFORE UPDATE ON project_metadata
+                WHEN NEW.key = 'req_sequence'
+                BEGIN
+                    SELECT RAISE(ABORT, 'Simulated counter update failure');
+                END
+            """)
+            conn.commit()
+
+        # Attempt to add another requirement - should fail and rollback
+        with pytest.raises(DatabaseError, match="Simulated counter update failure"):
+            storage.add_requirement(Requirement(id="REQ-0002", text="Second"))
+
+        # Verify counter was not advanced (rollback worked)
+        assert storage.get_next_requirement_number() == 2
+
+        # Verify requirement was not added
+        assert storage.get_requirement_by_id("REQ-0002") is None
+
+        # Clean up trigger
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("DROP TRIGGER IF EXISTS abort_counter_update")
+            conn.commit()
+
+    def test_counter_rollback_on_save_requirement_and_embedding_failure(
+        self, tmp_path: Path
+    ) -> None:
+        """Transaction rollback when save_requirement_and_embedding fails (trigger abort)."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Add a requirement first
+        storage.add_requirement(Requirement(id="REQ-0001", text="First"))
+        assert storage.get_next_requirement_number() == 2
+
+        # Add a trigger that aborts the UPDATE on project_metadata
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("""
+                CREATE TRIGGER abort_counter_update_embedding
+                BEFORE UPDATE ON project_metadata
+                WHEN NEW.key = 'req_sequence'
+                BEGIN
+                    SELECT RAISE(ABORT, 'Simulated counter update failure');
+                END
+            """)
+            conn.commit()
+
+        # Attempt to add another requirement with embedding - should fail and rollback
+        import numpy as np
+
+        from framework.embedding import get_embedding_dimension
+
+        def create_embedding():
+            embedding = np.random.randn(get_embedding_dimension()).astype(np.float32)
+            return embedding / np.linalg.norm(embedding)
+
+        with pytest.raises(DatabaseError, match="Simulated counter update failure"):
+            storage.save_requirement_and_embedding(
+                Requirement(id="REQ-0002", text="Second"), "model", "rev", create_embedding()
+            )
+
+        # Verify counter was not advanced (rollback worked)
+        assert storage.get_next_requirement_number() == 2
+
+        # Verify requirement was not added
+        assert storage.get_requirement_by_id("REQ-0002") is None
+
+        # Clean up trigger
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("DROP TRIGGER IF EXISTS abort_counter_update_embedding")
+            conn.commit()
+
+    def test_negative_sequence_rejected(self, tmp_path: Path) -> None:
+        """Negative req_sequence value is rejected with DatabaseError."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Manually set negative counter
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute("UPDATE project_metadata SET value = '-5' WHERE key = 'req_sequence'")
+            conn.commit()
+
+        # Reopen should fail
+        storage2 = ProjectStorage(project)
+        with pytest.raises(DatabaseError, match="Malformed req_sequence value"):
+            storage2.open()
+
+    def test_malformed_sequence_rejected(self, tmp_path: Path) -> None:
+        """Malformed req_sequence value is rejected with DatabaseError."""
+        project = self._create_temp_project(tmp_path)
+        storage = ProjectStorage(project)
+        storage.initialize()
+
+        # Manually set malformed counter
+        import sqlite3
+
+        with sqlite3.connect(project.database_path) as conn:
+            conn.execute(
+                "UPDATE project_metadata SET value = 'not-a-number' WHERE key = 'req_sequence'"
+            )
+            conn.commit()
+
+        # Reopen should fail
+        storage2 = ProjectStorage(project)
+        with pytest.raises(DatabaseError, match="Malformed req_sequence value"):
+            storage2.open()
 
     def test_text_hash_changes_on_requirement_text_change(self, tmp_path: Path) -> None:
         """Text hash is recomputed when requirement text changes."""
