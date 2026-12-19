@@ -26,6 +26,7 @@ from framework.gui.analysis_widgets import LoadingIndicator, ResultPanel
 from framework.gui.analysis_worker import AnalysisWorker
 from framework.gui.styles import (
     CONTENT_PANEL_STYLE,
+    DANGER_BUTTON_STYLE,
     LIST_WIDGET_STYLE,
     PRIMARY_BUTTON_STYLE,
     REQUIREMENTS_COUNT_LABEL_STYLE,
@@ -135,6 +136,14 @@ class RequirementsPage(QWidget):
         self._count_label.setStyleSheet(REQUIREMENTS_COUNT_LABEL_STYLE)
         list_header.addWidget(self._count_label)
 
+        # Delete button - initially disabled
+        self._delete_button = QPushButton("Delete")
+        self._delete_button.setFixedHeight(28)
+        self._delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._delete_button.setStyleSheet(DANGER_BUTTON_STYLE)
+        self._delete_button.setEnabled(False)
+        list_header.addWidget(self._delete_button)
+
         list_layout.addLayout(list_header)
 
         # Requirements list
@@ -156,6 +165,8 @@ class RequirementsPage(QWidget):
         """Connect UI signals to handlers."""
         self._add_button.clicked.connect(self._on_add_requirement)
         self._requirement_input.textChanged.connect(self._on_text_changed)
+        self._requirements_list.itemSelectionChanged.connect(self._on_selection_changed)
+        self._delete_button.clicked.connect(self._on_delete_requirement)
 
     def _on_text_changed(self) -> None:
         """Update status when text changes (only when not analyzing)."""
@@ -227,6 +238,10 @@ class RequirementsPage(QWidget):
         self._analysis_active = analyzing
         self._add_button.setEnabled(not analyzing)
         self._requirement_input.setEnabled(not analyzing)
+        # Disable delete button during analysis
+        self._delete_button.setEnabled(
+            not analyzing and len(self._requirements_list.selectedItems()) > 0
+        )
         if analyzing:
             self._loading_indicator.start_animation()
         else:
@@ -290,6 +305,7 @@ class RequirementsPage(QWidget):
         self._add_button.setEnabled(True)
         self._requirement_input.setEnabled(True)
         self._loading_indicator.stop_animation()
+        self._on_selection_changed()
         # Don't reset status here - let the result panel handle it
 
     def _on_approve_requested(self) -> None:
@@ -444,6 +460,108 @@ class RequirementsPage(QWidget):
         # Clear analysis result on discard
         self._last_analysis_result = None
         self._status_label.setText("Ready")
+
+    def _on_selection_changed(self) -> None:
+        """Handle selection change in requirements list."""
+        has_selection = len(self._requirements_list.selectedItems()) > 0
+        self._delete_button.setEnabled(has_selection and not self._analysis_active)
+
+    def _on_delete_requirement(self) -> None:
+        """Handle Delete button click - show confirmation and delete requirement."""
+        selected_items = self._requirements_list.selectedItems()
+        if not selected_items:
+            return
+
+        # Prevent deletion during analysis
+        if self._analysis_active:
+            QMessageBox.warning(
+                self,
+                "Cannot Delete",
+                "Cannot delete requirement while consistency analysis is running.",
+                QMessageBox.StandardButton.Ok,
+            )
+            return
+
+        item = selected_items[0]
+        display_text = item.data(Qt.ItemDataRole.DisplayRole)
+        # Extract requirement ID from display text (format: "REQ-XXXX  —  text")
+        req_id = display_text.split("  —  ")[0] if "  —  " in display_text else display_text
+
+        # Get the full requirement text for confirmation
+        requirement = self._manager.get_requirement_by_id(req_id)
+        if requirement is None:
+            QMessageBox.warning(
+                self,
+                "Requirement Not Found",
+                f"Requirement {req_id} no longer exists.",
+                QMessageBox.StandardButton.Ok,
+            )
+            self._refresh_requirements_list()
+            return
+
+        # Show confirmation dialog
+        reply = QMessageBox.question(
+            self,
+            "Confirm Deletion",
+            f"Are you sure you want to delete requirement {req_id}?\n\n"
+            f"Text: {requirement.text}\n\n"
+            "This action cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if reply != QMessageBox.StandardButton.Yes:
+            # User cancelled - do nothing
+            return
+
+        # Attempt deletion
+        try:
+            deleted = self._manager.delete_requirement(req_id)
+            if not deleted:
+                QMessageBox.warning(
+                    self,
+                    "Deletion Failed",
+                    f"Requirement {req_id} could not be deleted (not found).",
+                    QMessageBox.StandardButton.Ok,
+                )
+                return
+
+            # Invalidate the embedding cache so it will be lazily reconstructed
+            if self._embedding_cache_manager:
+                self._embedding_cache_manager.invalidate()
+
+            # Clear pending analysis results and disable approval
+            self._last_analysis_result = None
+            self._result_panel.setVisible(False)
+
+            # Refresh the requirements list and count
+            self._refresh_requirements_list()
+
+            self._status_label.setText(f"Deleted requirement {req_id}")
+
+        except (DatabaseError, ProjectStorageError) as e:
+            # Database failure - do not remove from GUI, show error
+            QMessageBox.critical(
+                self,
+                "Deletion Failed",
+                f"Could not delete requirement {req_id}:\n{e}\n\n"
+                "The requirement has not been removed.",
+                QMessageBox.StandardButton.Ok,
+            )
+            self._status_label.setText(f"Failed to delete {req_id}")
+        except Exception as e:
+            # Any other error - do not remove from GUI
+            import traceback
+
+            traceback.print_exc()
+            QMessageBox.critical(
+                self,
+                "Deletion Failed",
+                f"Unexpected error deleting requirement {req_id}:\n{e}\n\n"
+                "The requirement has not been removed.",
+                QMessageBox.StandardButton.Ok,
+            )
+            self._status_label.setText(f"Failed to delete {req_id}")
 
     def _refresh_requirements_list(self) -> None:
         """Refresh the requirements list display."""

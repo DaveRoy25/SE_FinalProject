@@ -88,8 +88,7 @@ def _get_model() -> CrossEncoder:
             f"(revision: {_MODEL_REVISION}) from local cache. "
             f"Model assets not found in the standard Hugging Face cache. "
             f"Run model download during setup: "
-            f'python -c "from sentence_transformers import CrossEncoder; '
-            f"CrossEncoder('{_MODEL_NAME}', revision='{_MODEL_REVISION}')\""
+            f"python -m framework.download_models"
         ) from e
 
     return _model

@@ -235,3 +235,97 @@ class TestRequirementManager:
 
         req = manager2.add_requirement("Third")
         assert req.id == "REQ-0003"
+
+    def test_delete_requirement_success(self, tmp_path: Path) -> None:
+        """Successfully deleting a requirement removes it from the manager."""
+        manager = self._create_manager(tmp_path)
+        manager.add_requirement("First requirement")
+        req2 = manager.add_requirement("Second requirement")
+        manager.add_requirement("Third requirement")
+
+        # Delete middle requirement
+        deleted = manager.delete_requirement(req2.id)
+        assert deleted is True
+
+        # Verify remaining requirements
+        requirements = manager.get_requirements()
+        assert len(requirements) == 2
+        assert requirements[0].id == "REQ-0001"
+        assert requirements[1].id == "REQ-0003"
+
+        # Verify deleted requirement is gone
+        assert manager.get_requirement_by_id(req2.id) is None
+
+    def test_delete_requirement_nonexistent_returns_false(self, tmp_path: Path) -> None:
+        """Deleting a nonexistent requirement returns False."""
+        manager = self._create_manager(tmp_path)
+        manager.add_requirement("First requirement")
+
+        deleted = manager.delete_requirement("REQ-9999")
+        assert deleted is False
+
+    def test_delete_requirement_preserves_other_requirements(self, tmp_path: Path) -> None:
+        """Deleting a requirement preserves unrelated requirements."""
+        manager = self._create_manager(tmp_path)
+        req1 = manager.add_requirement("First requirement")
+        req2 = manager.add_requirement("Second requirement")
+        req3 = manager.add_requirement("Third requirement")
+
+        # Delete middle requirement
+        manager.delete_requirement(req2.id)
+
+        # Verify remaining requirements are intact
+        requirements = manager.get_requirements()
+        assert len(requirements) == 2
+        assert requirements[0].id == req1.id
+        assert requirements[0].text == req1.text
+        assert requirements[1].id == req3.id
+        assert requirements[1].text == req3.text
+
+    def test_delete_requirement_id_not_reused_after_reopen(self, tmp_path: Path) -> None:
+        """Deleted requirement IDs are not reused after reopening the project."""
+        project = Project(name="Test Project", project_dir=tmp_path / "TestProject")
+        storage = ProjectStorage(project)
+        storage.initialize()
+        manager = RequirementManager(storage)
+
+        manager.add_requirement("First")
+        req2 = manager.add_requirement("Second")
+        manager.add_requirement("Third")
+
+        # Delete middle requirement
+        manager.delete_requirement(req2.id)
+
+        # Reopen project
+        storage2 = ProjectStorage(project)
+        storage2.open()
+        manager2 = RequirementManager(storage2)
+
+        # Next requirement should get REQ-0004 (not reusing REQ-0002)
+        req4 = manager2.add_requirement("Fourth")
+        assert req4.id == "REQ-0004"
+
+        # Verify remaining requirements
+        requirements = manager2.get_requirements()
+        assert len(requirements) == 3
+        assert requirements[0].id == "REQ-0001"
+        assert requirements[1].id == "REQ-0003"
+        assert requirements[2].id == "REQ-0004"
+
+    def test_delete_final_requirement(self, tmp_path: Path) -> None:
+        """Deleting the final requirement in the repository works correctly."""
+        manager = self._create_manager(tmp_path)
+        req = manager.add_requirement("Only requirement")
+
+        # Delete the only requirement
+        deleted = manager.delete_requirement(req.id)
+        assert deleted is True
+
+        # Verify repository is empty
+        assert len(manager) == 0
+        assert manager.get_requirements() == []
+        assert manager.get_requirement_by_id(req.id) is None
+
+        # Next requirement should continue sequence
+        req2 = manager.add_requirement("New requirement")
+        assert req2.id == "REQ-0002"
